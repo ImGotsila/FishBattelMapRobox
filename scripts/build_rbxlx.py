@@ -1,7 +1,8 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Builds BettaGame_MVP.rbxlx from the Luau source files in src/ with Future Lighting & Atmosphere."""
 
 import csv
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -10,6 +11,7 @@ import generate_ui_assets
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 CSV_PATH = ROOT / "UI_Asset_Map.csv"
+CUSTOM_MODELS_DIR = ROOT / "custom_models"
 OUT_FILES = [
     ROOT / "BettaGame_MVP.rbxlx",
     ROOT / "BettaVillage_NEW.rbxlx",
@@ -22,6 +24,8 @@ OUT_FILES = [
     ROOT / "BettaVillage_v11.rbxlx",
     ROOT / "BettaVillage_v12.rbxlx",
     ROOT / "BettaVillage_v13.rbxlx",
+    ROOT / "BettaVillage_v14.rbxlx",
+    ROOT / "BettaVillage_v15.rbxlx",
 ]
 
 REMOTES = [
@@ -183,6 +187,27 @@ def make_ui_assets_folder(refs: ReferentGen) -> str:
     return item(refs, "Folder", "UIAssets", [], decal_items, indent=2)
 
 
+def make_custom_models_folder(refs: ReferentGen) -> str:
+    subfolders = ["Cars", "Trees", "Flowers", "Bushes", "Plants", "Rocks", "Barriers", "Minigames", "Fireworks"]
+    folder_items: list[str] = [item(refs, "Folder", sf, [], indent=3) for sf in subfolders]
+    extra_xml_blocks: list[str] = []
+
+    if CUSTOM_MODELS_DIR.exists():
+        for rbxmx_path in sorted(CUSTOM_MODELS_DIR.glob("*.rbxmx")):
+            try:
+                tree = ET.parse(rbxmx_path)
+                root = tree.getroot()
+                for child in root.findall("Item"):
+                    for elem in child.iter("Item"):
+                        elem.attrib["referent"] = refs.next()
+                    extra_xml_blocks.append(ET.tostring(child, encoding="unicode"))
+            except ET.ParseError as exc:
+                print(f"Warning: skipped invalid .rbxmx {rbxmx_path.name}: {exc}")
+
+    children = folder_items + extra_xml_blocks
+    return item(refs, "Folder", "CustomModels", [], children, indent=2)
+
+
 def main() -> None:
     generate_ui_assets.main()
     refs = ReferentGen()
@@ -305,6 +330,7 @@ def main() -> None:
     remote_items = [item(refs, "RemoteEvent", r_name, [], indent=3) for r_name in REMOTES]
     remotes_folder = item(refs, "Folder", "Remotes", [], remote_items, indent=2)
     ui_assets_folder = make_ui_assets_folder(refs)
+    custom_models_folder = make_custom_models_folder(refs)
 
     shared_dir = SRC / "ReplicatedStorage" / "Shared"
     shared_items = [
@@ -315,7 +341,7 @@ def main() -> None:
     ]
     shared_folder = item(refs, "Folder", "Shared", [], shared_items, indent=2)
 
-    rep_storage_item = item(refs, "ReplicatedStorage", "ReplicatedStorage", [], [remotes_folder, ui_assets_folder, shared_folder], indent=1)
+    rep_storage_item = item(refs, "ReplicatedStorage", "ReplicatedStorage", [], [remotes_folder, ui_assets_folder, custom_models_folder, shared_folder], indent=1)
 
     # ServerScriptService
     sss_dir = SRC / "ServerScriptService"
@@ -372,3 +398,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

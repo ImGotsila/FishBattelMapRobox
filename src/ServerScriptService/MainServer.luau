@@ -254,7 +254,14 @@ end
 
 TestClientManager.Initialize()
 
+local NPCCallbacks = nil
+
 WorldBuilder.Initialize({
+	OnInventoryLoaded = function()
+		if NPCCallbacks then
+			VillageNPCManager.Initialize(NPCCallbacks)
+		end
+	end,
 	OnOpenShop = function(triggerPlayer: Player, tabName: string?)
 		Remotes.OpenShopUI:FireClient(triggerPlayer, tabName or "Shop")
 	end,
@@ -271,7 +278,7 @@ WorldBuilder.Initialize({
 	end,
 })
 
-VillageNPCManager.Initialize({
+NPCCallbacks = {
 	OnNotify = function(triggerPlayer: Player, msg: string, isError: boolean?)
 		SendNotify(triggerPlayer, msg, isError)
 	end,
@@ -293,7 +300,8 @@ VillageNPCManager.Initialize({
 			SendNotify(triggerPlayer, msg, not ok)
 		end
 	end,
-})
+}
+VillageNPCManager.Initialize(NPCCallbacks)
 
 TankManager.Initialize({
 	OnFeed = function(triggerPlayer: Player, bettaId: string?)
@@ -332,6 +340,9 @@ CombatManager.Initialize({
 		if msg then
 			SendNotify(triggerPlayer, msg, not ok)
 		end
+	end,
+	OnVictoryCelebration = function(_winner, isExhibition: boolean?)
+		WorldBuilder.LaunchCelebrationFireworks(Vector3.new(0, 0, 2), isExhibition and 2 or 5, true)
 	end,
 })
 
@@ -545,6 +556,12 @@ Remotes.RollGacha.OnServerEvent:Connect(function(player: Player, currencyType)
 			Fish = rolledFish,
 			Message = msg,
 		})
+		if rolledFish.Rarity == "Rare" or rolledFish.Rarity == "Epic" or rolledFish.Rarity == "Legendary" or rolledFish.Rarity == "Mythic" then
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local fxPos = (root and root:IsA("BasePart")) and root.Position or Vector3.new(0, 0, 58)
+			WorldBuilder.LaunchCelebrationFireworks(fxPos, 3, false)
+		end
 	else
 		SendNotify(player, msg, true)
 	end
@@ -591,6 +608,12 @@ Remotes.TrainBetta.OnServerEvent:Connect(function(player: Player, bettaId, mode,
 	SendNotify(player, msg, not ok)
 	if ok then
 		SyncPlayerWorld(player)
+		if scoreTier == "Perfect" then
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local fxPos = (root and root:IsA("BasePart")) and root.Position or Vector3.new(-74, 0, 76)
+			WorldBuilder.LaunchCelebrationFireworks(fxPos, 2, false)
+		end
 	end
 end)
 
@@ -674,6 +697,9 @@ Remotes.SpinLuckyWheel.OnServerEvent:Connect(function(player: Player)
 	if ok and result then
 		SyncPlayerWorld(player)
 		Remotes.SpinLuckyWheel:FireClient(player, result)
+		if result.PrizeIndex == 4 or result.PrizeIndex == 7 or result.PrizeIndex == 8 then
+			WorldBuilder.LaunchCelebrationFireworks(Vector3.new(-74, 0, 78), 3, false)
+		end
 	else
 		SendNotify(player, msg, true)
 	end

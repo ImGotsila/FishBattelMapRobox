@@ -498,6 +498,167 @@ local function PoseVillager(npc, rootCF: CFrame, walkSwing: number, waveTime: nu
 	end
 end
 
+local WALK_ANIM_IDS = { R15 = "rbxassetid://507777826", R6 = "rbxassetid://180426354" }
+local IDLE_ANIM_IDS = { R15 = "rbxassetid://507766388", R6 = "rbxassetid://180435571" }
+
+-- Split the "NPC Spawn" asset into individual real characters (every Model that has a Humanoid + HumanoidRootPart)
+local function CollectRealNpcTemplates()
+	local ServerStorage = game:GetService("ServerStorage")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local found, seen = {}, {}
+	local function scan(root: Instance?)
+		if not root then
+			return
+		end
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("Model") and not seen[d] and d:FindFirstChildOfClass("Humanoid") and d:FindFirstChild("HumanoidRootPart") then
+				seen[d] = true
+				table.insert(found, d)
+			end
+		end
+	end
+	local cache = ServerStorage:FindFirstChild("InventoryAssetCache")
+	scan(cache and cache:FindFirstChild("NPCs"))
+	local cm = ReplicatedStorage:FindFirstChild("CustomModels")
+	scan(cm and cm:FindFirstChild("NPCs"))
+	return found
+end
+
+local function BuildRealNpc(def, template: Model)
+	local model = template:Clone()
+	model.Name = "NPC_" .. def.Id
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("Script") or d:IsA("LocalScript") then
+			d:Destroy()
+		elseif d:IsA("BasePart") then
+			d.Anchored = false
+		end
+	end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local root = model:FindFirstChild("HumanoidRootPart")
+	local head = model:FindFirstChild("Head") or root
+	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	hum.WalkSpeed = def.WalkSpeed or 7.2
+	hum.BreakJointsOnDeath = false
+	pcall(function()
+		model:ScaleTo(def.Scale or 1.0)
+	end)
+
+	local startPos = (def.Waypoints and def.Waypoints[1]) or def.Pos or Vector3.new(0, 0, 40)
+	local lookTarget = (def.Waypoints and def.Waypoints[2]) or def.LookAt or (startPos + Vector3.new(0, 0, -5))
+	model:PivotTo(CFrame.lookAt(startPos + Vector3.new(0, 4, 0), Vector3.new(lookTarget.X, startPos.Y + 4, lookTarget.Z)))
+
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "VillagerTag"
+	bb.Size = UDim2.fromOffset(196, 54)
+	bb.StudsOffset = Vector3.new(0, 2.6, 0)
+	bb.MaxDistance = 26
+	bb.AlwaysOnTop = false
+	bb.Parent = head
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(16, 26, 44)
+	bg.BackgroundTransparency = 0.14
+	bg.BorderSizePixel = 0
+	bg.Parent = bb
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = bg
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = def.OnInteractType and Color3.fromRGB(252, 204, 72) or Color3.fromRGB(92, 178, 248)
+	stroke.Thickness = 1.8
+	stroke.Parent = bg
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -12, 0, 20)
+	nameLbl.Position = UDim2.fromOffset(6, 3)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Font = Enum.Font.GothamBold
+	nameLbl.TextSize = 12
+	nameLbl.TextColor3 = Color3.fromRGB(255, 232, 128)
+	nameLbl.Text = string.format("%s (%s)", def.Name, def.RoleTag or "ชาวบ้าน")
+	nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	nameLbl.Parent = bg
+
+	local speechLbl = Instance.new("TextLabel")
+	speechLbl.Size = UDim2.new(1, -12, 0, 28)
+	speechLbl.Position = UDim2.fromOffset(6, 23)
+	speechLbl.BackgroundTransparency = 1
+	speechLbl.Font = Enum.Font.GothamMedium
+	speechLbl.TextSize = 11
+	speechLbl.TextColor3 = Color3.fromRGB(224, 242, 255)
+	speechLbl.TextWrapped = true
+	speechLbl.Text = def.Speech or ""
+	speechLbl.Parent = bg
+
+	if def.OnInteractType and def.PromptAction then
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.Name = "NPCInteractPrompt"
+		prompt.ObjectText = def.Name
+		prompt.ActionText = def.PromptAction
+		prompt.KeyboardKeyCode = Enum.KeyCode.E
+		prompt.HoldDuration = 0
+		prompt.MaxActivationDistance = 12
+		prompt.Parent = root
+		prompt.Triggered:Connect(function(triggerPlayer)
+			if def.OnInteractType == "ElderTip" then
+				local tip = ELDER_TIPS[math.random(1, #ELDER_TIPS)]
+				speechLbl.Text = tip
+				if Callbacks.OnNotify then
+					Callbacks.OnNotify(triggerPlayer, def.Name .. ": " .. tip, false)
+				end
+			elseif Callbacks.OnInteract then
+				Callbacks.OnInteract(triggerPlayer, def.OnInteractType, speechLbl)
+			end
+		end)
+	end
+
+	return {
+		Def = def,
+		IsReal = true,
+		Model = model,
+		Humanoid = hum,
+		Root = root,
+		CurrentPos = startPos,
+		WpIndex = 2,
+		WpDir = 1,
+		Phase = 0,
+		MoveTimer = 0,
+		SpeechLbl = speechLbl,
+	}
+end
+
+local function SetupRealNpcAnimations(npc)
+	local hum = npc.Humanoid
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = hum
+	end
+	local rigKey = (hum.RigType == Enum.HumanoidRigType.R6) and "R6" or "R15"
+	local function loadTrack(id: string)
+		local anim = Instance.new("Animation")
+		anim.AnimationId = id
+		local ok, track = pcall(function()
+			return animator:LoadAnimation(anim)
+		end)
+		if ok and track then
+			track.Looped = true
+			return track
+		end
+		return nil
+	end
+	local hasRoute = npc.Def.Waypoints and #npc.Def.Waypoints >= 2
+	local track = loadTrack(hasRoute and WALK_ANIM_IDS[rigKey] or IDLE_ANIM_IDS[rigKey])
+	if track then
+		track:Play()
+	end
+	pcall(function()
+		npc.Root:SetNetworkOwner(nil)
+	end)
+end
+
 function VillageNPCManager.Initialize(callbacks)
 	Callbacks = callbacks or {}
 
@@ -510,13 +671,37 @@ function VillageNPCManager.Initialize(callbacks)
 	folder:ClearAllChildren()
 	table.clear(ActiveNPCs)
 
+	local templates = CollectRealNpcTemplates()
+	for i = #templates, 2, -1 do
+		local j = math.random(i)
+		templates[i], templates[j] = templates[j], templates[i]
+	end
+	local cursor = 0
+	print("[VillageNPCManager] พบตัวละครจริงจาก NPC Spawn: " .. #templates .. " ตัว")
+
 	for _, def in ipairs(NPC_DEFS) do
-		local npc = BuildVillagerModel(def)
-		npc.Model.Parent = folder
-		local initLook = (def.Waypoints and def.Waypoints[2]) or def.LookAt or (npc.CurrentPos + Vector3.new(0, 0, -4))
-		local initCF = CFrame.lookAt(npc.CurrentPos + Vector3.new(0, 3.0 * npc.Scale, 0), Vector3.new(initLook.X, npc.CurrentPos.Y + 3.0 * npc.Scale, initLook.Z))
-		PoseVillager(npc, initCF, 0, 0)
-		table.insert(ActiveNPCs, npc)
+		local realNpc = nil
+		if #templates > 0 then
+			cursor = (cursor % #templates) + 1
+			local ok, res = pcall(BuildRealNpc, def, templates[cursor])
+			if ok then
+				realNpc = res
+			else
+				warn("[VillageNPCManager] สร้าง NPC จริงไม่สำเร็จ: " .. tostring(res))
+			end
+		end
+		if realNpc then
+			realNpc.Model.Parent = folder
+			SetupRealNpcAnimations(realNpc)
+			table.insert(ActiveNPCs, realNpc)
+		else
+			local npc = BuildVillagerModel(def)
+			npc.Model.Parent = folder
+			local initLook = (def.Waypoints and def.Waypoints[2]) or def.LookAt or (npc.CurrentPos + Vector3.new(0, 0, -4))
+			local initCF = CFrame.lookAt(npc.CurrentPos + Vector3.new(0, 3.0 * npc.Scale, 0), Vector3.new(initLook.X, npc.CurrentPos.Y + 3.0 * npc.Scale, initLook.Z))
+			PoseVillager(npc, initCF, 0, 0)
+			table.insert(ActiveNPCs, npc)
+		end
 	end
 
 	if HeartbeatConn then
@@ -524,6 +709,33 @@ function VillageNPCManager.Initialize(callbacks)
 	end
 	HeartbeatConn = RunService.Heartbeat:Connect(function(dt)
 		for _, npc in ipairs(ActiveNPCs) do
+			if npc.IsReal then
+				local wps = npc.Def.Waypoints
+				if npc.Model.Parent and wps and #wps >= 2 then
+					local target = wps[npc.WpIndex]
+					local rp = npc.Root.Position
+					local dist = Vector3.new(target.X - rp.X, 0, target.Z - rp.Z).Magnitude
+					if dist < 3.2 then
+						local nextIdx = npc.WpIndex + npc.WpDir
+						if nextIdx > #wps then
+							npc.WpDir = -1
+							nextIdx = #wps - 1
+						elseif nextIdx < 1 then
+							npc.WpDir = 1
+							nextIdx = 2
+						end
+						npc.WpIndex = nextIdx
+						npc.MoveTimer = 0
+					else
+						npc.MoveTimer -= dt
+						if npc.MoveTimer <= 0 then
+							npc.MoveTimer = 0.8
+							npc.Humanoid:MoveTo(Vector3.new(target.X, rp.Y, target.Z))
+						end
+					end
+				end
+				continue
+			end
 			npc.Phase += dt
 			local wps = npc.Def.Waypoints
 			if wps and #wps >= 2 then

@@ -48,6 +48,7 @@ local Stadium = {
 
 local OnProfileUpdatedCallback = nil
 local OnCornerPromptCallback = nil
+local OnVictoryCelebrationCallback = nil
 
 local function GetCombatEvent()
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -910,6 +911,9 @@ local function FinishMatch(match, winner, loser, reason: string?)
 
 	Stadium.VictorySpin = winner
 	SetScoreboard("แชมป์สังเวียน: " .. winner.Betta.Name .. "!", scoreSummary)
+	if OnVictoryCelebrationCallback then
+		task.spawn(OnVictoryCelebrationCallback, winner, isExhibition)
+	end
 
 	if winner.ClientIndex then
 		TestClientManager.SetSpeech(winner.ClientIndex, "ฮ่าๆ ชนะยกตัดสินแล้ว!")
@@ -1428,9 +1432,11 @@ function CombatManager.Initialize(callbacksOrFn, onArenaPromptLegacy)
 	if typeof(callbacksOrFn) == "table" then
 		OnProfileUpdatedCallback = callbacksOrFn.OnProfileUpdated
 		OnCornerPromptCallback = callbacksOrFn.OnCornerPrompt
+		OnVictoryCelebrationCallback = callbacksOrFn.OnVictoryCelebration
 	else
 		OnProfileUpdatedCallback = callbacksOrFn
 		OnCornerPromptCallback = onArenaPromptLegacy
+		OnVictoryCelebrationCallback = nil
 	end
 	BuildStadium()
 	StartHeartbeatLoop()

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Static validator for BettaGame_MVP Luau sources, Rojo config, and .rbxlx place file."""
 
 import csv
@@ -23,6 +23,8 @@ RBXLX_FILES = [
     ROOT / "BettaVillage_v11.rbxlx",
     ROOT / "BettaVillage_v12.rbxlx",
     ROOT / "BettaVillage_v13.rbxlx",
+    ROOT / "BettaVillage_v14.rbxlx",
+    ROOT / "BettaVillage_v15.rbxlx",
 ]
 ROJO_JSON = ROOT / "default.project.json"
 
@@ -249,16 +251,40 @@ def check_rbxlx(rbxlx_path: Path) -> list[str]:
         else:
             referents.add(ref)
 
-        cls = elem.attrib.get("class")
-        props = elem.find("Properties")
-        name_el = props.find("string[@name='Name']") if props is not None else None
-        name = name_el.text if (name_el is not None and name_el.text) else ""
+    def get_name(el: ET.Element) -> str:
+        p = el.find("Properties")
+        n = p.find("string[@name='Name']") if p is not None else None
+        return n.text if (n is not None and n.text) else ""
 
-        if cls == "RemoteEvent":
-            found_remotes.add(name)
-        elif cls in ("Script", "LocalScript", "ModuleScript"):
-            src_el = props.find("ProtectedString[@name='Source']") if props is not None else None
-            found_scripts[name] = (src_el.text or "") if src_el is not None else ""
+    for service in root.findall("Item"):
+        s_cls = service.attrib.get("class")
+        if s_cls == "ReplicatedStorage":
+            for child in service.findall("Item"):
+                c_name = get_name(child)
+                if c_name == "Remotes":
+                    for r in child.findall("Item"):
+                        if r.attrib.get("class") == "RemoteEvent":
+                            found_remotes.add(get_name(r))
+                elif c_name == "Shared":
+                    for s in child.findall("Item"):
+                        if s.attrib.get("class") in ("Script", "LocalScript", "ModuleScript"):
+                            props = s.find("Properties")
+                            src_el = props.find("ProtectedString[@name='Source']") if props is not None else None
+                            found_scripts[get_name(s)] = (src_el.text or "") if src_el is not None else ""
+        elif s_cls == "ServerScriptService":
+            for s in service.findall("Item"):
+                if s.attrib.get("class") in ("Script", "LocalScript", "ModuleScript"):
+                    props = s.find("Properties")
+                    src_el = props.find("ProtectedString[@name='Source']") if props is not None else None
+                    found_scripts[get_name(s)] = (src_el.text or "") if src_el is not None else ""
+        elif s_cls == "StarterPlayer":
+            for folder in service.findall("Item"):
+                if get_name(folder) == "StarterPlayerScripts":
+                    for s in folder.findall("Item"):
+                        if s.attrib.get("class") in ("Script", "LocalScript", "ModuleScript"):
+                            props = s.find("Properties")
+                            src_el = props.find("ProtectedString[@name='Source']") if props is not None else None
+                            found_scripts[get_name(s)] = (src_el.text or "") if src_el is not None else ""
 
     if found_remotes != EXPECTED_REMOTES:
         errors.append(f"{rbxlx_path.name} RemoteEvents mismatch: missing={EXPECTED_REMOTES - found_remotes}, extra={found_remotes - EXPECTED_REMOTES}")
@@ -302,7 +328,13 @@ def main() -> int:
 
     all_errors.extend(check_rojo())
     all_errors.extend(check_ui_assets())
+    checked_rbxlx = []
     for rbxlx_path in RBXLX_FILES:
+        lock_path = Path(str(rbxlx_path) + ".lock")
+        if lock_path.exists():
+            print(f"Warning: Skipping {rbxlx_path.name} (locked in Roblox Studio)")
+            continue
+        checked_rbxlx.append(rbxlx_path)
         all_errors.extend(check_rbxlx(rbxlx_path))
 
     if all_errors:
@@ -311,10 +343,11 @@ def main() -> int:
             print(" -", err)
         return 1
 
-    names = ", ".join(p.name for p in RBXLX_FILES)
+    names = ", ".join(p.name for p in checked_rbxlx)
     print(f"PASS: All {len(EXPECTED_SCRIPTS)} Luau scripts, {len(EXPECTED_REMOTES)} RemoteEvents, default.project.json, and [{names}] verified.")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+

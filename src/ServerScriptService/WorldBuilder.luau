@@ -7,8 +7,12 @@
 -- 5) East Winding Market Street & Tea House
 -- 6) Northern Scenic Sala Park leading to the distant Private Farm Crescent
 
+local Debris = game:GetService("Debris")
+local InsertService = game:GetService("InsertService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
@@ -18,8 +22,388 @@ local WorldBuilder = {}
 local LeaderboardRowLabels = {}
 local FireflyEmitters = {}
 local PlayerVehicles = {}
+local PlayerCarVariant = {}
+local ArenaFireworkPads = {}
+local ProtectedZones = {}
+local RoadSamplePoints = {}
 local DayNightConn = nil
 local VehicleHeartbeatConn = nil
+local FireworkSkyToken = 0
+local InventoryLoadStarted = false
+
+local INVENTORY_ASSET_IDS = {
+	Cars = {
+		{ Id = 15500402955, Name = "2023 Sports Car // Rosh" },
+		{ Id = 6810376207, Name = "2019 Sports Car // Rosh" },
+		{ Id = 3538190934, Name = "yay" },
+		{ Id = 2810302648, Name = "a CAR" },
+	},
+	Barriers = {
+		{ Id = 124644138584895, Name = "Roadbarrier" },
+	},
+	SakuraTrees = {
+		{ Id = 3725991689, Name = "Sakura Tree" },
+	},
+	SakuraFlowers = {
+		{ Id = 101176034116232, Name = "[UPDATED!]  Sakura Flower Tree Plant Preppy Low Po" },
+	},
+	GreenTrees = {
+		{ Id = 134415912049856, Name = "ShortTree" },
+		{ Id = 94055093701018, Name = "ShortSpruce" },
+	},
+	DeadTrees = {
+		{ Id = 139664456469994, Name = "[NEW!] Dead Forest Tree Model" },
+	},
+	Bushes = {
+		{ Id = 15022313886, Name = "Bushes" },
+		{ Id = 115308480678894, Name = "Arbusto densos" },
+	},
+	Plants = {
+		{ Id = 76571880079471, Name = "Planta 1" },
+		{ Id = 110041835584960, Name = "Planta 2" },
+		{ Id = 80849694547329, Name = "Planta 3" },
+	},
+	Rocks = {
+		{ Id = 126771651786952, Name = "Rock5" },
+		{ Id = 80706818511305, Name = "Rock4" },
+		{ Id = 137199252341412, Name = "MeshPart" },
+	},
+	Minigames = {
+		{ Id = 6312437586, Name = "Big Bass Wheel - Arcade Game" },
+		{ Id = 6312410980, Name = "Spin N Win - Arcade Game" },
+		{ Id = 6312490490, Name = "Crazy Curves - Arcade Game" },
+		{ Id = 6485560874, Name = "Drop Zone - Arcade Game" },
+	},
+	Fireworks = {
+		{ Id = 5289125756, Name = "HD Fireworks Skybox" },
+	},
+	NPCs = {
+		{ Id = 12872908895, Name = "NPC Spawn" },
+	},
+}
+
+local CustomAssets = {
+	Cars = {},
+	SakuraTrees = {},
+	GreenTrees = {},
+	DeadTrees = {},
+	SakuraFlowers = {},
+	Bushes = {},
+	Plants = {},
+	Rocks = {},
+	Barriers = {},
+	Minigames = {},
+	Fireworks = {},
+	NPCs = {},
+}
+
+local function ResetSpatialRegistries()
+	table.clear(ProtectedZones)
+	table.clear(RoadSamplePoints)
+	table.clear(ArenaFireworkPads)
+end
+
+local function RegisterProtectedZone(pos: Vector3, radius: number)
+	table.insert(ProtectedZones, { Pos = Vector3.new(pos.X, 0, pos.Z), Radius = radius })
+end
+
+local function IsClearForDecor(pos: Vector3, minDistFromRoad: number, minDistFromZone: number): boolean
+	local flat = Vector3.new(pos.X, 0, pos.Z)
+	-- Keep outside central Grand Arena & Spawn Plaza
+	if (flat - Vector3.new(0, 0, 2)).Magnitude < 29 then
+		return false
+	end
+	if (flat - Vector3.new(0, 0, 58)).Magnitude < 12 then
+		return false
+	end
+	-- Keep outside 4 Private Farms
+	for _, farmPos in ipairs({
+		Vector3.new(-92, 0, -135),
+		Vector3.new(-32, 0, -156),
+		Vector3.new(32, 0, -156),
+		Vector3.new(92, 0, -135),
+	}) do
+		if (flat - farmPos).Magnitude < 27 then
+			return false
+		end
+	end
+	for _, z in ipairs(ProtectedZones) do
+		if (flat - z.Pos).Magnitude < (z.Radius + minDistFromZone) then
+			return false
+		end
+	end
+	if minDistFromRoad > 0 then
+		for _, rPt in ipairs(RoadSamplePoints) do
+			if (flat - rPt.Pos).Magnitude < (rPt.HalfWidth + minDistFromRoad) then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+local function ClassifyCustomBucket(inst: Instance, folderHint: string?): string?
+	local hint = folderHint and string.lower(folderHint) or ""
+	local nameLow = string.lower(inst.Name)
+
+	if hint == "npcs" then
+		return "NPCs"
+	end
+	if hint == "cars" or hint == "vehicles" then
+		return "Cars"
+	elseif hint == "fireworks" then
+		return "Fireworks"
+	elseif hint == "minigames" or hint == "arcade" then
+		return "Minigames"
+	elseif hint == "barriers" or hint == "roadbarriers" then
+		return "Barriers"
+	elseif hint == "rocks" or hint == "stones" then
+		return "Rocks"
+	elseif hint == "flowers" or hint == "sakuraflowers" then
+		return "SakuraFlowers"
+	elseif hint == "bushes" then
+		return "Bushes"
+	elseif hint == "plants" or hint == "foliage" then
+		return "Plants"
+	elseif hint == "deadtrees" then
+		return "DeadTrees"
+	elseif hint == "sakuratrees" or hint == "sakura" then
+		local okSize, _, sz = pcall(function()
+			if inst:IsA("Model") then
+				return inst:GetBoundingBox()
+			elseif inst:IsA("BasePart") then
+				return inst.CFrame, inst.Size
+			end
+			return CFrame.new(), Vector3.new(0, 0, 0)
+		end)
+		if okSize and sz and sz.Y > 0 and sz.Y < 7.5 then
+			return "SakuraFlowers"
+		end
+		return "SakuraTrees"
+	elseif hint == "trees" or hint == "greentrees" then
+		if string.find(nameLow, "dead") then
+			return "DeadTrees"
+		elseif string.find(nameLow, "sakura") then
+			return "SakuraTrees"
+		end
+		return "GreenTrees"
+	end
+
+	-- Auto-classify flat-dumped models inside CustomModels by name or contents
+	if inst:FindFirstChildWhichIsA("VehicleSeat", true)
+		or string.find(nameLow, "car")
+		or string.find(nameLow, "rosh")
+		or string.find(nameLow, "yay")
+		or string.find(nameLow, "supercar")
+		or string.find(nameLow, "sport")
+		or string.find(nameLow, "vehicle")
+	then
+		return "Cars"
+	end
+	if inst:IsA("Sky") or string.find(nameLow, "firework") or string.find(nameLow, "pyro") or string.find(nameLow, "skybox") then
+		return "Fireworks"
+	end
+	if string.find(nameLow, "wheel") or string.find(nameLow, "bass") or string.find(nameLow, "arcade") or string.find(nameLow, "slot") or string.find(nameLow, "minigame") or string.find(nameLow, "crazy") or string.find(nameLow, "drop zone") or string.find(nameLow, "spin") then
+		return "Minigames"
+	end
+	if string.find(nameLow, "barrier") or string.find(nameLow, "roadbarrier") then
+		return "Barriers"
+	end
+	if string.find(nameLow, "dead") then
+		return "DeadTrees"
+	end
+	if string.find(nameLow, "sakura") then
+		if string.find(nameLow, "flower") or string.find(nameLow, "plant") or string.find(nameLow, "updated") then
+			return "SakuraFlowers"
+		end
+		if string.find(nameLow, "tree") then
+			return "SakuraTrees"
+		end
+		local okSize, _, sz = pcall(function()
+			if inst:IsA("Model") then
+				return inst:GetBoundingBox()
+			elseif inst:IsA("BasePart") then
+				return inst.CFrame, inst.Size
+			end
+			return CFrame.new(), Vector3.new(0, 0, 0)
+		end)
+		if okSize and sz and sz.Y > 8.0 then
+			return "SakuraTrees"
+		end
+		return "SakuraFlowers"
+	end
+	if string.find(nameLow, "spruce") or string.find(nameLow, "pine") or string.find(nameLow, "shorttree") or string.find(nameLow, "tree") then
+		return "GreenTrees"
+	end
+	if string.find(nameLow, "bush") or string.find(nameLow, "arbusto") or string.find(nameLow, "hedge") then
+		return "Bushes"
+	end
+	if string.find(nameLow, "planta") or string.find(nameLow, "plant") or string.find(nameLow, "fern") or string.find(nameLow, "grass") then
+		return "Plants"
+	end
+	if string.find(nameLow, "flower") or string.find(nameLow, "blossom") or string.find(nameLow, "bloom") then
+		return "SakuraFlowers"
+	end
+	if string.find(nameLow, "rock") or string.find(nameLow, "stone") or string.find(nameLow, "boulder") or inst:IsA("MeshPart") then
+		return "Rocks"
+	end
+	return nil
+end
+
+local function LoadMissingAssetsFromInventory(): number
+	local cacheRoot = ServerStorage:FindFirstChild("InventoryAssetCache")
+	if not cacheRoot then
+		cacheRoot = Instance.new("Folder")
+		cacheRoot.Name = "InventoryAssetCache"
+		cacheRoot.Parent = ServerStorage
+	end
+
+	local loadedCount = 0
+	local pending = 0
+	for bucketName, assetList in pairs(INVENTORY_ASSET_IDS) do
+		local bucketCache = cacheRoot:FindFirstChild(bucketName)
+		if not bucketCache then
+			bucketCache = Instance.new("Folder")
+			bucketCache.Name = bucketName
+			bucketCache.Parent = cacheRoot
+		end
+		for _, entry in ipairs(assetList) do
+			if not bucketCache:FindFirstChild(entry.Name) then
+				pending += 1
+				task.spawn(function()
+					local ok, loaded = pcall(function()
+						return InsertService:LoadAsset(entry.Id)
+					end)
+					if ok and loaded then
+						local children = loaded:GetChildren()
+						local chosen = loaded
+						if #children == 1 and (children[1]:IsA("Model") or children[1]:IsA("BasePart") or children[1]:IsA("Sky")) then
+							chosen = children[1]
+						end
+						chosen.Name = entry.Name
+						chosen.Parent = bucketCache
+						if chosen ~= loaded then
+							loaded:Destroy()
+						end
+						loadedCount += 1
+					else
+						warn("[WorldBuilder] โหลดโมเดลจากคลังไม่ได้: " .. entry.Name .. " (" .. entry.Id .. ") : " .. tostring(loaded))
+					end
+					pending -= 1
+				end)
+			end
+		end
+	end
+
+	-- wait for all (max 25 sec) so one stuck request cannot block forever
+	local t0 = os.clock()
+	while pending > 0 and os.clock() - t0 < 25 do
+		task.wait(0.2)
+	end
+	return loadedCount
+end
+
+local function ScanCustomModels()
+	for _, bucket in pairs(CustomAssets) do
+		table.clear(bucket)
+	end
+
+	local roots = {}
+	local function addRoot(candidate: Instance?)
+		if candidate then
+			table.insert(roots, candidate)
+		end
+	end
+	addRoot(ReplicatedStorage:FindFirstChild("CustomModels"))
+	addRoot(ServerStorage:FindFirstChild("CustomModels"))
+	addRoot(ServerStorage:FindFirstChild("InventoryAssetCache"))
+	for _, root in ipairs(roots) do
+		if root then
+			for _, child in ipairs(root:GetChildren()) do
+				if child:IsA("Folder") then
+					for _, subItem in ipairs(child:GetChildren()) do
+						if subItem:IsA("Model") or subItem:IsA("BasePart") or subItem:IsA("Sky") then
+							local bucketName = ClassifyCustomBucket(subItem, child.Name)
+							if bucketName and CustomAssets[bucketName] then
+								table.insert(CustomAssets[bucketName], subItem)
+							end
+						end
+					end
+				elseif child:IsA("Model") or child:IsA("BasePart") or child:IsA("Sky") then
+					local bucketName = ClassifyCustomBucket(child, nil)
+					if bucketName and CustomAssets[bucketName] then
+						table.insert(CustomAssets[bucketName], child)
+					end
+				end
+			end
+		end
+	end
+end
+
+local function StripUnsafeScriptsAndMovers(root: Instance, keepScripts: boolean?, staticModel: boolean?)
+	for _, desc in ipairs(root:GetDescendants()) do
+		if not keepScripts and (desc:IsA("Script") or desc:IsA("LocalScript")) then
+			desc:Destroy()
+		elseif staticModel and (desc:IsA("BodyMover") or desc:IsA("Constraint") or desc:IsA("JointInstance")) then
+			desc:Destroy()
+		end
+	end
+end
+
+local function CloneCustomAsset(template: Instance, targetPos: Vector3, yawRad: number, targetHeight: number?, options)
+	local opts = options or {}
+	local cloned = template:Clone()
+	local model: Model
+	if cloned:IsA("Model") then
+		model = cloned
+	else
+		model = Instance.new("Model")
+		model.Name = cloned.Name
+		cloned.Parent = model
+		if cloned:IsA("BasePart") then
+			model.PrimaryPart = cloned
+		end
+	end
+
+	StripUnsafeScriptsAndMovers(model, opts.KeepScripts == true, opts.Static ~= false)
+
+	local okBox, _, boxSize = pcall(function()
+		return model:GetBoundingBox()
+	end)
+	if okBox and targetHeight and boxSize and boxSize.Y > 0.05 then
+		local ratio = math.clamp(targetHeight / boxSize.Y, 0.15, 4.0)
+		pcall(function()
+			model:ScaleTo(ratio)
+		end)
+	end
+
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.Anchored = (opts.Anchored ~= false)
+			desc.CanCollide = (opts.CanCollide == true)
+			desc.CanQuery = (opts.CanQuery == true)
+		end
+	end
+
+	local sinkY = opts.SinkY or 0.12
+	local okPivot, cfBox, szBox = pcall(function()
+		return model:GetBoundingBox()
+	end)
+	if okPivot and cfBox and szBox then
+		local pivotCF = model:GetPivot()
+		local minY = cfBox.Position.Y - (szBox.Y * 0.5)
+		local pivotOffsetY = pivotCF.Position.Y - minY
+		local finalPos = Vector3.new(targetPos.X, targetPos.Y + pivotOffsetY - sinkY, targetPos.Z)
+		model:PivotTo(CFrame.new(finalPos) * CFrame.Angles(0, yawRad, 0))
+	else
+		model:PivotTo(CFrame.new(targetPos) * CFrame.Angles(0, yawRad, 0))
+	end
+
+	if opts.Parent then
+		model.Parent = opts.Parent
+	end
+	return model
+end
 
 local function CreatePart(parent: Instance, props)
 	local part = Instance.new("Part")
@@ -267,6 +651,515 @@ local function BuildVillageLantern(parent: Instance, pos: Vector3, faceTarget: V
 	pl.Parent = bulb
 end
 
+local function BuildRockFormation(parent: Instance, pos: Vector3, seed: number?, scale: number?)
+	local sd = seed or 1
+	local s = scale or 1.0
+	if #CustomAssets.Rocks > 0 then
+		local group = Instance.new("Model")
+		group.Name = "CustomRockCluster_" .. tostring(sd)
+		local count = (sd % 2 == 0) and 2 or 1
+		for rIdx = 1, count do
+			local tpl = CustomAssets.Rocks[((sd + rIdx - 2) % #CustomAssets.Rocks) + 1]
+			local off = (rIdx == 1) and Vector3.zero or Vector3.new(((sd % 2 == 0) and 1.8 or -1.8) * s, 0, 1.3 * s)
+			local hTarget = ((rIdx == 1) and 2.8 or 1.7) * s
+			CloneCustomAsset(tpl, pos + off, math.rad((sd * 53 + rIdx * 97) % 360), hTarget, {
+				Parent = group,
+				CanCollide = (rIdx == 1),
+				CanQuery = false,
+				SinkY = 0.25,
+			})
+		end
+		group.Parent = parent
+		return group
+	end
+
+	local cluster = Instance.new("Model")
+	cluster.Name = "RockFormation_" .. tostring(sd)
+	local yaw = math.rad((sd * 47) % 360)
+	local origin = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+	local rockShades = {
+		Color3.fromRGB(116, 120, 118),
+		Color3.fromRGB(98, 102, 100),
+		Color3.fromRGB(132, 134, 126),
+	}
+
+	-- Main boulder
+	CreatePart(cluster, {
+		Name = "MainBoulder",
+		Size = Vector3.new(3.2 * s, 2.2 * s, 2.6 * s),
+		CFrame = origin * CFrame.new(0, 0.78 * s, 0) * CFrame.Angles(math.rad(6), math.rad(14), math.rad(-8)),
+		Color = rockShades[(sd % 3) + 1],
+		Material = Enum.Material.Slate,
+	})
+	-- Secondary leaning boulder
+	CreatePart(cluster, {
+		Name = "SideBoulder",
+		Size = Vector3.new(2.1 * s, 1.45 * s, 1.9 * s),
+		CFrame = origin * CFrame.new(1.55 * s, 0.52 * s, 0.75 * s) * CFrame.Angles(math.rad(-12), math.rad(32), math.rad(10)),
+		Color = rockShades[((sd + 1) % 3) + 1],
+		Material = Enum.Material.Rock,
+	})
+	-- Smaller pebble accent
+	CreatePart(cluster, {
+		Name = "Pebble",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(1.35 * s, 0.95 * s, 1.25 * s),
+		CFrame = origin * CFrame.new(-1.35 * s, 0.34 * s, -0.65 * s),
+		Color = rockShades[((sd + 2) % 3) + 1],
+		Material = Enum.Material.Slate,
+		CanCollide = false,
+	})
+	if sd % 2 == 0 then
+		CreatePart(cluster, {
+			Name = "MossCap",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(1.5 * s, 0.45 * s, 1.3 * s),
+			CFrame = origin * CFrame.new(0.1 * s, 1.65 * s, 0.1 * s),
+			Color = Color3.fromRGB(74, 136, 62),
+			Material = Enum.Material.LeafyGrass,
+			CanCollide = false,
+		})
+	end
+	cluster.Parent = parent
+	return cluster
+end
+
+local function BuildDenseBush(parent: Instance, pos: Vector3, seed: number?, scale: number?)
+	local sd = seed or 1
+	local s = scale or 1.0
+	if #CustomAssets.Bushes > 0 then
+		local tpl = CustomAssets.Bushes[((sd - 1) % #CustomAssets.Bushes) + 1]
+		return CloneCustomAsset(tpl, pos, math.rad((sd * 73) % 360), 2.8 * s, {
+			Parent = parent,
+			CanCollide = false,
+			CanQuery = false,
+			SinkY = 0.18,
+		})
+	end
+
+	local bush = Instance.new("Model")
+	bush.Name = "DenseBush_" .. tostring(sd)
+	local shades = {
+		Color3.fromRGB(52, 128, 54),
+		Color3.fromRGB(64, 142, 60),
+		Color3.fromRGB(44, 110, 48),
+	}
+	local origin = CFrame.new(pos) * CFrame.Angles(0, math.rad((sd * 37) % 360), 0)
+	for i, lobe in ipairs({
+		{ Off = Vector3.new(0, 0.95, 0), Size = Vector3.new(3.1, 2.1, 2.9) },
+		{ Off = Vector3.new(-0.95, 0.72, 0.55), Size = Vector3.new(2.1, 1.6, 2.0) },
+		{ Off = Vector3.new(0.95, 0.78, -0.45), Size = Vector3.new(2.2, 1.65, 2.1) },
+		{ Off = Vector3.new(0.25, 0.65, 0.95), Size = Vector3.new(1.8, 1.4, 1.8) },
+	}) do
+		CreatePart(bush, {
+			Name = "BushLobe_" .. i,
+			Shape = Enum.PartType.Ball,
+			Size = lobe.Size * s,
+			CFrame = origin * CFrame.new(lobe.Off * s),
+			Color = shades[((sd + i) % 3) + 1],
+			Material = Enum.Material.LeafyGrass,
+			CanCollide = false,
+			CanQuery = false,
+		})
+	end
+	bush.Parent = parent
+	return bush
+end
+
+local function BuildFoliagePlant(parent: Instance, pos: Vector3, seed: number?, scale: number?)
+	local sd = seed or 1
+	local s = scale or 1.0
+	if #CustomAssets.Plants > 0 then
+		local tpl = CustomAssets.Plants[((sd - 1) % #CustomAssets.Plants) + 1]
+		return CloneCustomAsset(tpl, pos, math.rad((sd * 61) % 360), 2.3 * s, {
+			Parent = parent,
+			CanCollide = false,
+			CanQuery = false,
+			SinkY = 0.14,
+		})
+	end
+
+	local plant = Instance.new("Model")
+	plant.Name = "FoliagePlant_" .. tostring(sd)
+	local style = (sd % 3) + 1
+	local origin = CFrame.new(pos) * CFrame.Angles(0, math.rad((sd * 59) % 360), 0)
+
+	if style == 1 then
+		-- Radial tropical fern (Planta 1 style)
+		for f = 1, 6 do
+			local ang = (f / 6) * math.pi * 2
+			CreatePart(plant, {
+				Name = "FernFrond_" .. f,
+				Size = Vector3.new(0.45 * s, 0.08 * s, 1.85 * s),
+				CFrame = origin * CFrame.Angles(0, ang, 0) * CFrame.new(0, 0.48 * s, 0.75 * s) * CFrame.Angles(math.rad(-26), 0, 0),
+				Color = (f % 2 == 0) and Color3.fromRGB(68, 148, 62) or Color3.fromRGB(54, 126, 52),
+				Material = Enum.Material.Grass,
+				CanCollide = false,
+				CanQuery = false,
+			})
+		end
+	elseif style == 2 then
+		-- Tall ornamental grass tuft (Planta 2 style)
+		for b = 1, 7 do
+			local ang = (b / 7) * math.pi * 2
+			local rOff = 0.28 * s
+			CreatePart(plant, {
+				Name = "GrassBlade_" .. b,
+				Size = Vector3.new(0.16 * s, 2.2 * s, 0.16 * s),
+				CFrame = origin * CFrame.Angles(0, ang, 0) * CFrame.new(rOff, 0.95 * s, 0) * CFrame.Angles(0, 0, math.rad(-14)),
+				Color = (b % 2 == 0) and Color3.fromRGB(92, 164, 68) or Color3.fromRGB(72, 144, 58),
+				Material = Enum.Material.Grass,
+				CanCollide = false,
+				CanQuery = false,
+			})
+		end
+	else
+		-- Low broad-leaf shrub (Planta 3 style)
+		for l = 1, 5 do
+			local ang = (l / 5) * math.pi * 2
+			CreatePart(plant, {
+				Name = "LeafCluster_" .. l,
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(1.15 * s, 0.65 * s, 0.85 * s),
+				CFrame = origin * CFrame.Angles(0, ang, 0) * CFrame.new(0, 0.35 * s, 0.55 * s),
+				Color = Color3.fromRGB(58, 136, 56),
+				Material = Enum.Material.LeafyGrass,
+				CanCollide = false,
+				CanQuery = false,
+			})
+		end
+	end
+
+	plant.Parent = parent
+	return plant
+end
+
+local function BuildFlowerBush(parent: Instance, pos: Vector3, flowerColor: Color3, scale: number?, seed: number?)
+	local s = scale or 1.0
+	local sd = seed or math.round(math.abs(pos.X * 7 + pos.Z * 13))
+	if #CustomAssets.SakuraFlowers > 0 and (sd % 2 == 0) then
+		local tpl = CustomAssets.SakuraFlowers[((sd - 1) % #CustomAssets.SakuraFlowers) + 1]
+		return CloneCustomAsset(tpl, pos, math.rad((sd * 43) % 360), 2.7 * s, {
+			Parent = parent,
+			CanCollide = false,
+			CanQuery = false,
+			SinkY = 0.14,
+		})
+	end
+
+	local flowerModel = Instance.new("Model")
+	flowerModel.Name = "FlowerCluster_" .. tostring(sd)
+
+	local bush = CreatePart(flowerModel, {
+		Name = "VillageBush",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(2.7 * s, 1.75 * s, 2.7 * s),
+		CFrame = CFrame.new(pos + Vector3.new(0, 0.78 * s, 0)),
+		Color = Color3.fromRGB(54, 134, 58),
+		Material = Enum.Material.LeafyGrass,
+		CanCollide = false,
+		CanQuery = false,
+	})
+	CreatePart(flowerModel, {
+		Name = "LeafSkirt",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(3.1 * s, 0.95 * s, 3.1 * s),
+		CFrame = CFrame.new(pos + Vector3.new(0, 0.42 * s, 0)),
+		Color = Color3.fromRGB(46, 118, 50),
+		Material = Enum.Material.LeafyGrass,
+		CanCollide = false,
+		CanQuery = false,
+	})
+
+	local accentCol = Color3.fromRGB(255, 240, 145)
+	for i, off in ipairs({
+		Vector3.new(-0.72, 0.68, 0.52),
+		Vector3.new(0.68, 0.76, -0.45),
+		Vector3.new(0.18, 0.88, 0.68),
+		Vector3.new(-0.35, 0.84, -0.62),
+		Vector3.new(0.75, 0.64, 0.45),
+		Vector3.new(-0.10, 0.94, -0.05),
+	}) do
+		CreatePart(flowerModel, {
+			Name = "FlowerDot_" .. i,
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(0.52 * s, 0.44 * s, 0.52 * s),
+			CFrame = bush.CFrame * CFrame.new(off * s),
+			Color = flowerColor,
+			Material = Enum.Material.SmoothPlastic,
+			CanCollide = false,
+			CanQuery = false,
+		})
+		if i % 2 == 1 then
+			CreatePart(flowerModel, {
+				Name = "FlowerCenter_" .. i,
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(0.22 * s, 0.22 * s, 0.22 * s),
+				CFrame = bush.CFrame * CFrame.new((off + Vector3.new(0, 0.16, 0)) * s),
+				Color = accentCol,
+				Material = Enum.Material.SmoothPlastic,
+				CanCollide = false,
+				CanQuery = false,
+			})
+		end
+	end
+	flowerModel.Parent = parent
+	return flowerModel
+end
+
+local function BuildSakuraTree(parent: Instance, pos: Vector3, seed: number?)
+	local sd = seed or 1
+	if #CustomAssets.SakuraTrees > 0 then
+		local tpl = CustomAssets.SakuraTrees[((sd - 1) % #CustomAssets.SakuraTrees) + 1]
+		return CloneCustomAsset(tpl, pos, math.rad((sd * 67) % 360), 14.5 + (sd % 3) * 1.5, {
+			Parent = parent,
+			CanCollide = true,
+			CanQuery = true,
+			SinkY = 0.22,
+		})
+	end
+
+	local tree = Instance.new("Model")
+	tree.Name = "SakuraTree_" .. tostring(sd)
+	local h = 11.2 + (sd % 3) * 1.6
+	local yaw = math.rad((sd * 53) % 360)
+	local origin = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+
+	CreatePart(tree, {
+		Name = "Trunk",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(h, 1.75, 1.75),
+		CFrame = origin * CFrame.new(0, h * 0.46, 0) * CFrame.Angles(math.rad(6), 0, math.rad(96)),
+		Color = Color3.fromRGB(82, 54, 42),
+		Material = Enum.Material.Wood,
+	})
+	-- Spreading branches
+	for bIdx, bAng in ipairs({ -35, 25, 140 }) do
+		CreatePart(tree, {
+			Name = "Branch_" .. bIdx,
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(4.8, 0.9, 0.9),
+			CFrame = origin * CFrame.Angles(0, math.rad(bAng), 0) * CFrame.new(1.8, h * 0.78, 0) * CFrame.Angles(0, 0, math.rad(42)),
+			Color = Color3.fromRGB(82, 54, 42),
+			Material = Enum.Material.Wood,
+			CanCollide = false,
+		})
+	end
+
+	local blossomShades = {
+		Color3.fromRGB(255, 182, 206),
+		Color3.fromRGB(255, 204, 222),
+		Color3.fromRGB(246, 158, 192),
+	}
+	local centerCanopy = nil
+	for i, lobe in ipairs({
+		{ Off = Vector3.new(0, h + 1.4, 0), Sz = Vector3.new(9.2, 5.4, 9.2) },
+		{ Off = Vector3.new(-3.4, h + 0.1, 2.2), Sz = Vector3.new(6.8, 4.4, 6.8) },
+		{ Off = Vector3.new(3.5, h + 0.4, -2.0), Sz = Vector3.new(7.0, 4.5, 7.0) },
+		{ Off = Vector3.new(2.2, h - 0.2, 3.2), Sz = Vector3.new(6.2, 4.0, 6.2) },
+		{ Off = Vector3.new(-2.8, h + 0.6, -2.8), Sz = Vector3.new(6.4, 4.2, 6.4) },
+		{ Off = Vector3.new(0, h + 2.6, 0.4), Sz = Vector3.new(5.8, 3.6, 5.8) },
+	}) do
+		local c = CreatePart(tree, {
+			Name = "SakuraCanopy_" .. i,
+			Shape = Enum.PartType.Ball,
+			Size = lobe.Sz,
+			CFrame = origin * CFrame.new(lobe.Off),
+			Color = blossomShades[((sd + i) % 3) + 1],
+			Material = Enum.Material.SmoothPlastic,
+			CanCollide = false,
+			CanQuery = false,
+		})
+		if i == 1 then
+			centerCanopy = c
+		end
+	end
+
+	if centerCanopy then
+		local petals = Instance.new("ParticleEmitter")
+		petals.Name = "SakuraPetals"
+		petals.Color = ColorSequence.new(Color3.fromRGB(255, 196, 218), Color3.fromRGB(255, 232, 240))
+		petals.Size = NumberSequence.new(0.22, 0.14)
+		petals.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 0.9) })
+		petals.Lifetime = NumberRange.new(3.5, 5.5)
+		petals.Rate = 2.5
+		petals.Speed = NumberRange.new(1.2, 2.2)
+		petals.Acceleration = Vector3.new(0.8, -1.6, 0.4)
+		petals.SpreadAngle = Vector2.new(55, 55)
+		petals.RotSpeed = NumberRange.new(-60, 60)
+		petals.Parent = centerCanopy
+	end
+
+	tree.Parent = parent
+	return tree
+end
+
+local function BuildGreenTree(parent: Instance, pos: Vector3, seed: number?)
+	local sd = seed or 1
+	if #CustomAssets.GreenTrees > 0 then
+		local tpl = CustomAssets.GreenTrees[((sd - 1) % #CustomAssets.GreenTrees) + 1]
+		return CloneCustomAsset(tpl, pos, math.rad((sd * 71) % 360), 12.0 + (sd % 3) * 1.8, {
+			Parent = parent,
+			CanCollide = true,
+			CanQuery = true,
+			SinkY = 0.20,
+		})
+	end
+
+	local tree = Instance.new("Model")
+	tree.Name = "VillageGreenTree_" .. tostring(sd)
+	local style = (sd % 3) + 1
+
+	if style == 2 then
+		-- Tiered Evergreen Spruce (ShortSpruce style)
+		local h = 11.5 + (sd % 3) * 1.4
+		CreatePart(tree, {
+			Name = "Trunk",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(h * 0.55, 1.35, 1.35),
+			CFrame = CFrame.new(pos + Vector3.new(0, h * 0.275, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(86, 58, 36),
+			Material = Enum.Material.Wood,
+		})
+		for tier = 1, 4 do
+			local tierY = (h * 0.36) + (tier - 1) * (h * 0.16)
+			local tierW = 7.4 - (tier - 1) * 1.35
+			CreatePart(tree, {
+				Name = "SpruceTier_" .. tier,
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(tierW, 2.8, tierW),
+				CFrame = CFrame.new(pos + Vector3.new(0, tierY, 0)),
+				Color = (tier % 2 == 0) and Color3.fromRGB(46, 112, 54) or Color3.fromRGB(56, 128, 62),
+				Material = Enum.Material.LeafyGrass,
+				CanCollide = false,
+				CanQuery = false,
+			})
+		end
+	else
+		-- Lush Tropical / ShortTree style
+		local h = (style == 3) and (8.2 + (sd % 3) * 1.1) or (11.2 + (sd % 4) * 1.5)
+		local leanX = math.rad(((sd % 3) - 1) * 4)
+		local leanZ = math.rad(((sd % 2 == 0) and 3 or -3))
+
+		CreatePart(tree, {
+			Name = "Trunk",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(h, 1.55, 1.55),
+			CFrame = CFrame.new(pos + Vector3.new(0, h / 2, 0)) * CFrame.Angles(leanX, 0, math.rad(90) + leanZ),
+			Color = Color3.fromRGB(98, 68, 44),
+			Material = Enum.Material.Wood,
+		})
+
+		local topPos = pos + Vector3.new(0, h, 0)
+		local shades = {
+			Color3.fromRGB(58, 132, 52),
+			Color3.fromRGB(74, 152, 64),
+			Color3.fromRGB(48, 114, 46),
+		}
+		local cScale = (style == 3) and 0.85 or 1.05
+		for i, off in ipairs({
+			Vector3.new(0, 1.6, 0),
+			Vector3.new(-2.4, 0.2, 1.5),
+			Vector3.new(2.4, 0.4, -1.4),
+			Vector3.new(1.4, -0.1, 2.2),
+			Vector3.new(-1.8, 0.5, -2.0),
+		}) do
+			CreatePart(tree, {
+				Name = "Canopy_" .. i,
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new((6.4 - i * 0.35) * cScale, (4.8 - i * 0.2) * cScale, (6.4 - i * 0.35) * cScale),
+				CFrame = CFrame.new(topPos + off * cScale),
+				Color = shades[((sd + i) % 3) + 1],
+				Material = Enum.Material.LeafyGrass,
+				CanCollide = false,
+				CanQuery = false,
+			})
+		end
+	end
+
+	tree.Parent = parent
+	return tree
+end
+
+local function BuildDeadTree(parent: Instance, pos: Vector3, seed: number?)
+	local sd = seed or 1
+	if #CustomAssets.DeadTrees > 0 then
+		local tpl = CustomAssets.DeadTrees[((sd - 1) % #CustomAssets.DeadTrees) + 1]
+		return CloneCustomAsset(tpl, pos, math.rad((sd * 89) % 360), 12.5, {
+			Parent = parent,
+			CanCollide = true,
+			CanQuery = true,
+			SinkY = 0.2,
+		})
+	end
+
+	local tree = Instance.new("Model")
+	tree.Name = "DeadForestTree_" .. tostring(sd)
+	local origin = CFrame.new(pos) * CFrame.Angles(0, math.rad((sd * 47) % 360), 0)
+	CreatePart(tree, {
+		Name = "Trunk",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(10.5, 1.2, 1.2),
+		CFrame = origin * CFrame.new(0, 5.1, 0) * CFrame.Angles(math.rad(6), 0, math.rad(94)),
+		Color = Color3.fromRGB(92, 76, 62),
+		Material = Enum.Material.Wood,
+	})
+	for i, spec in ipairs({
+		{ Off = Vector3.new(1.5, 8.2, 0.6), Yaw = 20, Roll = 48, Len = 4.5 },
+		{ Off = Vector3.new(-1.6, 8.8, -0.5), Yaw = 170, Roll = 52, Len = 4.2 },
+		{ Off = Vector3.new(0.4, 9.6, 1.3), Yaw = 95, Roll = 40, Len = 3.4 },
+	}) do
+		CreatePart(tree, {
+			Name = "DeadBranch_" .. i,
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(spec.Len, 0.55, 0.55),
+			CFrame = origin * CFrame.new(spec.Off) * CFrame.Angles(0, math.rad(spec.Yaw), math.rad(spec.Roll)),
+			Color = Color3.fromRGB(84, 70, 58),
+			Material = Enum.Material.Wood,
+			CanCollide = false,
+		})
+	end
+	tree.Parent = parent
+	return tree
+end
+
+local function BuildRoadBarrier(parent: Instance, originCF: CFrame)
+	if #CustomAssets.Barriers > 0 then
+		local tpl = CustomAssets.Barriers[1]
+		local _, yaw, _ = originCF:ToEulerAnglesYXZ()
+		return CloneCustomAsset(tpl, originCF.Position, yaw, 3.2, {
+			Parent = parent,
+			CanCollide = true,
+			CanQuery = true,
+			SinkY = 0.05,
+		})
+	end
+
+	local barrier = Instance.new("Model")
+	barrier.Name = "Roadbarrier"
+	for _, xPost in ipairs({ -2.4, 2.4 }) do
+		CreatePart(barrier, {
+			Name = "SteelPost",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(3.0, 0.34, 0.34),
+			CFrame = originCF * CFrame.new(xPost, 1.5, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(132, 138, 146),
+			Material = Enum.Material.Metal,
+		})
+	end
+	for _, yPlank in ipairs({ 1.1, 1.85, 2.6 }) do
+		CreatePart(barrier, {
+			Name = "WoodRail",
+			Size = Vector3.new(6.2, 0.48, 0.24),
+			CFrame = originCF * CFrame.new(0, yPlank, 0),
+			Color = Color3.fromRGB(174, 142, 92),
+			Material = Enum.Material.WoodPlanks,
+		})
+	end
+	barrier.Parent = parent
+	return barrier
+end
+
 local function BuildCurvedPath(parent: Instance, pathName: string, waypoints: { Vector3 }, width: number, baseColor: Color3?, addLanternEvery: number?)
 	local folder = Instance.new("Model")
 	folder.Name = pathName
@@ -274,6 +1167,16 @@ local function BuildCurvedPath(parent: Instance, pathName: string, waypoints: { 
 	local stoneCol = Color3.fromRGB(176, 164, 146)
 	local curbCol = Color3.fromRGB(122, 108, 90)
 	local pts = SampleSplinePoints(waypoints, 4.2)
+	local roadFlowerPalette = {
+		Color3.fromRGB(255, 136, 178),
+		Color3.fromRGB(255, 208, 76),
+		Color3.fromRGB(138, 212, 255),
+		Color3.fromRGB(255, 172, 206),
+	}
+
+	for _, sPt in ipairs(pts) do
+		table.insert(RoadSamplePoints, { Pos = Vector3.new(sPt.X, 0, sPt.Z), HalfWidth = width * 0.5 })
+	end
 
 	for i = 1, #pts - 1 do
 		local a = pts[i]
@@ -332,6 +1235,25 @@ local function BuildCurvedPath(parent: Instance, pathName: string, waypoints: { 
 				local lampWorld = segCF:PointToWorldSpace(Vector3.new(sideSign * (width * 0.5 + 1.85), -yOff, 0))
 				BuildVillageLantern(folder, Vector3.new(lampWorld.X, 0, lampWorld.Z), Vector3.new(mid.X, 0, mid.Z))
 			end
+
+			-- Roadside botanical border (flowers, ferns, grasses, dense bushes, edge rocks)
+			if i % 3 == 1 then
+				local sideSign = ((i % 6) == 1) and 1 or -1
+				local borderPos = segCF:PointToWorldSpace(Vector3.new(sideSign * (width * 0.5 + 2.8), -yOff, 0))
+				local flatBorder = Vector3.new(borderPos.X, 0, borderPos.Z)
+				if IsClearForDecor(flatBorder, 0.8, 1.0) then
+					local kind = i % 4
+					if kind == 1 then
+						BuildFlowerBush(folder, flatBorder, roadFlowerPalette[(i % #roadFlowerPalette) + 1], 0.92, i)
+					elseif kind == 2 then
+						BuildFoliagePlant(folder, flatBorder, i, 1.0)
+					elseif kind == 3 then
+						BuildDenseBush(folder, flatBorder, i, 0.85)
+					else
+						BuildRockFormation(folder, flatBorder, i, 0.65)
+					end
+				end
+			end
 		end
 	end
 
@@ -348,34 +1270,6 @@ local function BuildCurvedPath(parent: Instance, pathName: string, waypoints: { 
 	end
 
 	folder.Parent = parent
-end
-
-local function BuildFlowerBush(parent: Instance, pos: Vector3, flowerColor: Color3, scale: number?)
-	local s = scale or 1.0
-	local bush = CreatePart(parent, {
-		Name = "VillageBush",
-		Shape = Enum.PartType.Ball,
-		Size = Vector3.new(2.8 * s, 1.9 * s, 2.8 * s),
-		CFrame = CFrame.new(pos + Vector3.new(0, 0.85 * s, 0)),
-		Color = Color3.fromRGB(54, 134, 58),
-		Material = Enum.Material.LeafyGrass,
-		CanCollide = false,
-	})
-	for i, off in ipairs({
-		Vector3.new(-0.6, 0.75, 0.45),
-		Vector3.new(0.55, 0.82, -0.35),
-		Vector3.new(0.15, 0.90, 0.55),
-	}) do
-		CreatePart(parent, {
-			Name = "FlowerDot_" .. i,
-			Shape = Enum.PartType.Ball,
-			Size = Vector3.new(0.42 * s, 0.42 * s, 0.42 * s),
-			CFrame = bush.CFrame * CFrame.new(off * s),
-			Color = flowerColor,
-			Material = Enum.Material.SmoothPlastic,
-			CanCollide = false,
-		})
-	end
 end
 
 local function BuildWoodenBench(parent: Instance, originCF: CFrame)
@@ -586,21 +1480,84 @@ local function BuildCurvedRoadNetwork(parent: Instance)
 	-- Open-lawn low park benches & flowers at a respectful distance around the Grand Plaza (never blocking sightlines!)
 	BuildWoodenBench(parent, FaceFrontToward(Vector3.new(-32, 0, 18), Vector3.new(0, 0, 2)))
 	BuildWoodenBench(parent, FaceFrontToward(Vector3.new(32, 0, 18), Vector3.new(0, 0, 2)))
+	BuildWoodenBench(parent, FaceFrontToward(Vector3.new(-32, 0, -14), Vector3.new(0, 0, 2)))
+	BuildWoodenBench(parent, FaceFrontToward(Vector3.new(32, 0, -14), Vector3.new(0, 0, 2)))
 	BuildThaiSalaGazebo(parent, FaceFrontToward(Vector3.new(-32, 0, -64), Vector3.new(-10, 0, -56)))
+	BuildThaiSalaGazebo(parent, FaceFrontToward(Vector3.new(32, 0, -68), Vector3.new(10, 0, -62)))
 
+	-- 6 Ornate Fireworks Launch Pedestals ringing the Grand Arena Plaza (R = 30.5)
+	for fIdx = 1, 6 do
+		local ang = math.rad((fIdx - 1) * 60 + 30)
+		local pPos = Vector3.new(math.cos(ang) * 30.5, 0, 2 + math.sin(ang) * 30.5)
+		local ped = CreatePart(parent, {
+			Name = "ArenaFireworkPedestal_" .. fIdx,
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(0.85, 2.6, 2.6),
+			CFrame = CFrame.new(pPos + Vector3.new(0, 0.425, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(168, 42, 46),
+			Material = Enum.Material.Marble,
+		})
+		CreatePart(parent, {
+			Name = "FireworkGoldCap_" .. fIdx,
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(0.22, 2.0, 2.0),
+			CFrame = CFrame.new(pPos + Vector3.new(0, 0.92, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(248, 202, 74),
+			Material = Enum.Material.Metal,
+			CanCollide = false,
+		})
+		table.insert(ArenaFireworkPads, ped)
+	end
+
+	-- 4 Sculpted Sakura & Boulder Zen Gardens framing the Grand Arena (diagonal corners, clear of roads)
+	local zenColors = {
+		Color3.fromRGB(255, 168, 202),
+		Color3.fromRGB(255, 212, 82),
+		Color3.fromRGB(142, 216, 255),
+		Color3.fromRGB(255, 138, 178),
+	}
+	for zIdx, zSpec in ipairs({
+		{ Pos = Vector3.new(-42, 0, -34), Yaw = 35 },
+		{ Pos = Vector3.new(42, 0, -34), Yaw = -35 },
+		{ Pos = Vector3.new(-44, 0, 34), Yaw = 145 },
+		{ Pos = Vector3.new(44, 0, 32), Yaw = -145 },
+	}) do
+		local c = zSpec.Pos
+		BuildSakuraTree(parent, c + Vector3.new(-2.2, 0, -1.8), zIdx * 11)
+		BuildRockFormation(parent, c + Vector3.new(2.8, 0, 1.8), zIdx * 7, 1.25)
+		BuildFlowerBush(parent, c + Vector3.new(1.8, 0, -2.5), zenColors[zIdx], 1.15, zIdx * 13)
+		BuildFlowerBush(parent, c + Vector3.new(-2.8, 0, 2.4), zenColors[((zIdx) % 4) + 1], 1.0, zIdx * 17)
+		BuildFoliagePlant(parent, c + Vector3.new(0.2, 0, 3.2), zIdx * 19, 1.1)
+		BuildFoliagePlant(parent, c + Vector3.new(-4.0, 0, 0.2), zIdx * 23, 1.05)
+	end
+
+	-- Rich flower beds, ferns, bushes & accent stones around Grand Plaza, Spawn & North Park
 	local flowerColors = {
 		Color3.fromRGB(255, 132, 168),
 		Color3.fromRGB(255, 208, 74),
 		Color3.fromRGB(132, 208, 255),
+		Color3.fromRGB(255, 168, 214),
 	}
 	for idx, fPos in ipairs({
 		Vector3.new(-33, 0, 26), Vector3.new(33, 0, 26),
 		Vector3.new(-33, 0, -14), Vector3.new(33, 0, -14),
 		Vector3.new(-14, 0, 56), Vector3.new(15, 0, 58),
+		Vector3.new(-11, 0, 68), Vector3.new(12, 0, 48),
 		Vector3.new(-24, 0, -56), Vector3.new(22, 0, -76),
+		Vector3.new(-24, 0, -78), Vector3.new(24, 0, -56),
+		Vector3.new(-36, 0, 2), Vector3.new(36, 0, 2),
 	}) do
-		BuildFlowerBush(parent, fPos, flowerColors[((idx - 1) % #flowerColors) + 1], 1.05)
+		BuildFlowerBush(parent, fPos, flowerColors[((idx - 1) % #flowerColors) + 1], 1.1, idx + 40)
+		if idx % 2 == 0 then
+			BuildFoliagePlant(parent, fPos + Vector3.new(2.2, 0, -1.6), idx + 70, 1.0)
+		end
 	end
+	BuildSakuraTree(parent, Vector3.new(-22, 0, -40), 101)
+	BuildSakuraTree(parent, Vector3.new(24, 0, -42), 102)
+	BuildSakuraTree(parent, Vector3.new(-20, 0, 74), 103)
+	BuildSakuraTree(parent, Vector3.new(16, 0, 78), 104)
+	BuildRockFormation(parent, Vector3.new(-26, 0, -44), 105, 1.0)
+	BuildRockFormation(parent, Vector3.new(28, 0, -46), 106, 1.05)
 end
 
 local function BuildClayJarProp(parent: Instance, pos: Vector3)
@@ -1338,6 +2295,40 @@ local function BuildCurvedCanalBridgeAndCountryside(parent: Instance)
 	end
 	bridge.Parent = parent
 
+	-- Wooden-slat Roadbarrier props flanking the bridge approaches & canal edge
+	for _, bCF in ipairs({
+		CFrame.new(-9.0, 0, 95) * CFrame.Angles(0, math.rad(28), 0),
+		CFrame.new(9.0, 0, 95) * CFrame.Angles(0, math.rad(-28), 0),
+		CFrame.new(-9.0, 0, 121) * CFrame.Angles(0, math.rad(-28), 0),
+		CFrame.new(9.0, 0, 121) * CFrame.Angles(0, math.rad(28), 0),
+		CFrame.new(-22, 0, 95) * CFrame.Angles(0, math.rad(8), 0),
+		CFrame.new(22, 0, 95) * CFrame.Angles(0, math.rad(-8), 0),
+	}) do
+		BuildRoadBarrier(parent, bCF)
+	end
+
+	-- River boulders, reeds, ferns, bushes & Sakura trees along both curved canal shorelines
+	for i = 2, #pts - 1, 2 do
+		local pt = pts[i]
+		if math.abs(pt.X) > 15 then
+			for _, side in ipairs({ -1, 1 }) do
+				local bankPos = Vector3.new(pt.X, 0, pt.Z + side * (canalW * 0.5 + 3.4))
+				if IsClearForDecor(bankPos, 3.5, 2.0) then
+					local seed = i * 13 + (side == 1 and 7 or 3)
+					if i % 4 == 0 then
+						BuildRockFormation(parent, bankPos, seed, 1.1)
+						BuildFoliagePlant(parent, bankPos + Vector3.new(2.1, 0, side * 1.1), seed + 1, 1.2)
+					elseif i % 4 == 2 then
+						BuildDenseBush(parent, bankPos, seed, 1.0)
+						if math.abs(pt.X) < 170 then
+							BuildSakuraTree(parent, bankPos + Vector3.new(0, 0, side * 3.8), seed + 5)
+						end
+					end
+				end
+			end
+		end
+	end
+
 	-- Lush Green Rice Paddy Plots flanking the Lotus Ponds
 	for _, xField in ipairs({ -112, 112 }) do
 		local paddy = Instance.new("Model")
@@ -1406,6 +2397,13 @@ local function BuildCurvedCanalBridgeAndCountryside(parent: Instance)
 		true
 	)
 	gate.Parent = parent
+
+	-- Gate welcome sakura trees, flower beds & boulders
+	for gIdx, gX in ipairs({ -12.5, 12.5 }) do
+		BuildSakuraTree(parent, Vector3.new(gX, 0, 184), 210 + gIdx)
+		BuildFlowerBush(parent, Vector3.new(gX * 0.72, 0, 180), Color3.fromRGB(255, 154, 194), 1.15, 220 + gIdx)
+		BuildRockFormation(parent, Vector3.new(gX * 1.12, 0, 188), 230 + gIdx, 1.1)
+	end
 end
 
 local function BuildLotusPond(parent: Instance, center: Vector3, index: number, onCatchPrompt)
@@ -1544,76 +2542,139 @@ local function BuildLotusPond(parent: Instance, center: Vector3, index: number, 
 	pond.Parent = parent
 end
 
-local function BuildTropicalTree(parent: Instance, pos: Vector3, seed: number)
-	local tree = Instance.new("Model")
-	tree.Name = "TropicalTree_" .. tostring(seed)
-
-	local h = 10.5 + (seed % 4) * 1.8
-	local leanX = math.rad(((seed % 3) - 1) * 5)
-	local leanZ = math.rad(((seed % 2 == 0) and 4 or -4))
-
-	CreatePart(tree, {
-		Name = "Trunk",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(h, 1.6, 1.6),
-		CFrame = CFrame.new(pos + Vector3.new(0, h / 2, 0)) * CFrame.Angles(leanX, 0, math.rad(90) + leanZ),
-		Color = Color3.fromRGB(98, 68, 44),
-		Material = Enum.Material.Wood,
-	})
-
-	local topPos = pos + Vector3.new(0, h, 0)
-	local shades = {
-		Color3.fromRGB(58, 132, 52),
-		Color3.fromRGB(74, 152, 64),
-		Color3.fromRGB(48, 114, 46),
-	}
-	for i, off in ipairs({
-		Vector3.new(0, 1.6, 0),
-		Vector3.new(-2.4, 0.2, 1.5),
-		Vector3.new(2.4, 0.4, -1.4),
-		Vector3.new(1.4, -0.1, 2.2),
-		Vector3.new(-1.8, 0.5, -2.0),
-	}) do
-		CreatePart(tree, {
-			Name = "Canopy_" .. i,
-			Shape = Enum.PartType.Ball,
-			Size = Vector3.new(6.4 - (i * 0.35), 4.8 - (i * 0.2), 6.4 - (i * 0.35)),
-			CFrame = CFrame.new(topPos + off),
-			Color = shades[((seed + i) % 3) + 1],
-			Material = Enum.Material.LeafyGrass,
-		})
-	end
-
-	tree.Parent = parent
-end
-
 local function BuildVillageForestAndPerimeter(parent: Instance)
-	-- Trees placed strictly outside the Central Open Arena Lawn (R > 68 from (0,0,2)) and between village districts
-	local treeCoords = {
-		-- Northern backdrop behind the 4 Private Farms
-		Vector3.new(-145, 0, -152), Vector3.new(-118, 0, -168), Vector3.new(-64, 0, -174),
-		Vector3.new(0, 0, -182),
-		Vector3.new(64, 0, -174), Vector3.new(118, 0, -168), Vector3.new(145, 0, -152),
-		-- Garden trees between the 4 Private Farms
-		Vector3.new(-62, 0, -142), Vector3.new(0, 0, -148), Vector3.new(62, 0, -142),
-		-- Scenic North Park (far from Arena)
-		Vector3.new(-52, 0, -78), Vector3.new(48, 0, -76),
-		-- West Stilt House Hamlet grove
-		Vector3.new(-178, 0, 56), Vector3.new(-184, 0, 12), Vector3.new(-182, 0, -34), Vector3.new(-168, 0, -86),
-		Vector3.new(-118, 0, 88), Vector3.new(-152, 0, 62),
-		-- East Market Street grove
-		Vector3.new(178, 0, 56), Vector3.new(184, 0, 12), Vector3.new(182, 0, -34), Vector3.new(168, 0, -86),
-		Vector3.new(118, 0, 88), Vector3.new(152, 0, 62),
-		-- Southern Canal & Rice Paddy trees
-		Vector3.new(-155, 0, 138), Vector3.new(-86, 0, 178), Vector3.new(-32, 0, 186),
-		Vector3.new(32, 0, 186), Vector3.new(86, 0, 178), Vector3.new(155, 0, 138),
-		Vector3.new(-68, 0, 92), Vector3.new(68, 0, 92),
+	local forestFolder = Instance.new("Model")
+	forestFolder.Name = "LushVillageForest"
+
+	-- Curated anchor trees around farms, park, hamlets, market & countryside (Sakura + Green trees)
+	local curatedTrees = {
+		{ Pos = Vector3.new(-145, 0, -152), Kind = "Sakura" },
+		{ Pos = Vector3.new(-118, 0, -168), Kind = "Green" },
+		{ Pos = Vector3.new(-64, 0, -174), Kind = "Sakura" },
+		{ Pos = Vector3.new(0, 0, -182), Kind = "Green" },
+		{ Pos = Vector3.new(64, 0, -174), Kind = "Sakura" },
+		{ Pos = Vector3.new(118, 0, -168), Kind = "Green" },
+		{ Pos = Vector3.new(145, 0, -152), Kind = "Sakura" },
+		{ Pos = Vector3.new(-62, 0, -142), Kind = "Sakura" },
+		{ Pos = Vector3.new(0, 0, -148), Kind = "Sakura" },
+		{ Pos = Vector3.new(62, 0, -142), Kind = "Green" },
+		{ Pos = Vector3.new(-52, 0, -78), Kind = "Sakura" },
+		{ Pos = Vector3.new(48, 0, -76), Kind = "Sakura" },
+		{ Pos = Vector3.new(-178, 0, 56), Kind = "Green" },
+		{ Pos = Vector3.new(-184, 0, 12), Kind = "Sakura" },
+		{ Pos = Vector3.new(-182, 0, -34), Kind = "Green" },
+		{ Pos = Vector3.new(-168, 0, -86), Kind = "Sakura" },
+		{ Pos = Vector3.new(-118, 0, 88), Kind = "Sakura" },
+		{ Pos = Vector3.new(-152, 0, 62), Kind = "Green" },
+		{ Pos = Vector3.new(178, 0, 56), Kind = "Green" },
+		{ Pos = Vector3.new(184, 0, 12), Kind = "Sakura" },
+		{ Pos = Vector3.new(182, 0, -34), Kind = "Green" },
+		{ Pos = Vector3.new(168, 0, -86), Kind = "Sakura" },
+		{ Pos = Vector3.new(118, 0, 88), Kind = "Sakura" },
+		{ Pos = Vector3.new(152, 0, 62), Kind = "Green" },
+		{ Pos = Vector3.new(-155, 0, 138), Kind = "Green" },
+		{ Pos = Vector3.new(-86, 0, 178), Kind = "Sakura" },
+		{ Pos = Vector3.new(-32, 0, 186), Kind = "Green" },
+		{ Pos = Vector3.new(32, 0, 186), Kind = "Green" },
+		{ Pos = Vector3.new(86, 0, 178), Kind = "Sakura" },
+		{ Pos = Vector3.new(155, 0, 138), Kind = "Green" },
+		{ Pos = Vector3.new(-68, 0, 92), Kind = "Sakura" },
+		{ Pos = Vector3.new(68, 0, 92), Kind = "Sakura" },
 	}
-	for idx, pos in ipairs(treeCoords) do
-		BuildTropicalTree(parent, pos, idx)
+	for idx, spec in ipairs(curatedTrees) do
+		if spec.Kind == "Sakura" then
+			BuildSakuraTree(forestFolder, spec.Pos, idx)
+		else
+			BuildGreenTree(forestFolder, spec.Pos, idx)
+		end
 	end
 
-	-- Gentle rolling green hills framing the distant horizon
+	-- Deterministic dense scatter filling all open green pockets across the 440x390 village!
+	local rng = Random.new(20261129)
+	local placedTrees = {}
+	for _, s in ipairs(curatedTrees) do
+		table.insert(placedTrees, Vector3.new(s.Pos.X, 0, s.Pos.Z))
+	end
+
+	local function tooCloseToTree(p: Vector3, minDist: number): boolean
+		for _, tPos in ipairs(placedTrees) do
+			if (p - tPos).Magnitude < minDist then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- ~72 additional lush trees (mix of Sakura, ShortTree, ShortSpruce, Tropical)
+	local attempts = 0
+	local extraTrees = 0
+	while extraTrees < 72 and attempts < 520 do
+		attempts += 1
+		local x = rng:NextNumber(-208, 208)
+		local z = rng:NextNumber(-188, 188)
+		local pos = Vector3.new(x, 0, z)
+		if IsClearForDecor(pos, 7.5, 2.5) and not tooCloseToTree(pos, 17) then
+			extraTrees += 1
+			table.insert(placedTrees, pos)
+			if (math.abs(x) > 186 or z < -172) and (extraTrees % 9 == 0) then
+				BuildDeadTree(forestFolder, pos, extraTrees + 500)
+				BuildRockFormation(forestFolder, pos + Vector3.new(2.8, 0, 1.8), extraTrees + 600, 1.2)
+			elseif extraTrees % 3 == 0 then
+				BuildSakuraTree(forestFolder, pos, extraTrees + 100)
+			else
+				BuildGreenTree(forestFolder, pos, extraTrees + 200)
+			end
+		end
+	end
+
+	-- ~55 scenic Rock4/Rock5/MeshPart boulder clusters across hillsides, pond approaches, and open meadows
+	local rockCount = 0
+	attempts = 0
+	while rockCount < 55 and attempts < 400 do
+		attempts += 1
+		local x = rng:NextNumber(-208, 208)
+		local z = rng:NextNumber(-186, 186)
+		local pos = Vector3.new(x, 0, z)
+		if IsClearForDecor(pos, 5.2, 1.8) then
+			rockCount += 1
+			local sc = rng:NextNumber(0.85, 1.45)
+			BuildRockFormation(forestFolder, pos, rockCount + 300, sc)
+			if rockCount % 2 == 0 then
+				BuildFoliagePlant(forestFolder, pos + Vector3.new(2.2 * sc, 0, 1.6 * sc), rockCount + 400, 1.0)
+			end
+		end
+	end
+
+	-- ~140 lush flower bushes, dense bushes, ferns & tall grass clusters so nothing feels bare!
+	local flowerPalette = {
+		Color3.fromRGB(255, 142, 184),
+		Color3.fromRGB(255, 212, 76),
+		Color3.fromRGB(136, 212, 255),
+		Color3.fromRGB(255, 176, 214),
+		Color3.fromRGB(255, 134, 96),
+	}
+	local groundCount = 0
+	attempts = 0
+	while groundCount < 140 and attempts < 700 do
+		attempts += 1
+		local x = rng:NextNumber(-205, 205)
+		local z = rng:NextNumber(-184, 184)
+		local pos = Vector3.new(x, 0, z)
+		if IsClearForDecor(pos, 3.6, 1.2) then
+			groundCount += 1
+			local roll = groundCount % 3
+			local sc = rng:NextNumber(0.9, 1.28)
+			if roll == 1 then
+				BuildFlowerBush(forestFolder, pos, flowerPalette[(groundCount % #flowerPalette) + 1], sc, groundCount + 700)
+			elseif roll == 2 then
+				BuildDenseBush(forestFolder, pos, groundCount + 800, sc)
+			else
+				BuildFoliagePlant(forestFolder, pos, groundCount + 900, sc)
+			end
+		end
+	end
+
+	-- Scenic outer rocky mountain ridges & rolling green hills framing the horizon
 	for i, hill in ipairs({
 		{ Pos = Vector3.new(-260, -4, -180), Size = Vector3.new(160, 34, 140) },
 		{ Pos = Vector3.new(0, -5, -265), Size = Vector3.new(240, 38, 120) },
@@ -1621,7 +2682,7 @@ local function BuildVillageForestAndPerimeter(parent: Instance)
 		{ Pos = Vector3.new(-275, -5, 40), Size = Vector3.new(120, 30, 220) },
 		{ Pos = Vector3.new(275, -5, 40), Size = Vector3.new(120, 30, 220) },
 	}) do
-		CreatePart(parent, {
+		CreatePart(forestFolder, {
 			Name = "DistantHill_" .. i,
 			Shape = Enum.PartType.Ball,
 			Size = hill.Size,
@@ -1639,7 +2700,7 @@ local function BuildVillageForestAndPerimeter(parent: Instance)
 		{ Pos = Vector3.new(-220, 0, 0), Size = Vector3.new(0.5, 2.8, 396) },
 		{ Pos = Vector3.new(220, 0, 0), Size = Vector3.new(0.5, 2.8, 396) },
 	}) do
-		CreatePart(parent, {
+		CreatePart(forestFolder, {
 			Name = "VillageFence_" .. i,
 			Size = seg.Size,
 			CFrame = CFrame.new(seg.Pos + Vector3.new(0, 1.4, 0)),
@@ -1647,6 +2708,249 @@ local function BuildVillageForestAndPerimeter(parent: Instance)
 			Material = Enum.Material.WoodPlanks,
 		})
 	end
+
+	forestFolder.Parent = parent
+end
+
+local function BuildFestivalArcadePlaza(parent: Instance, callbacks)
+	local plaza = Instance.new("Model")
+	plaza.Name = "FestivalArcadePlaza"
+
+	local plazaCenter = Vector3.new(-74, 0, 76)
+	CreatePart(plaza, {
+		Name = "FairgroundDeck",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.20, 44, 44),
+		CFrame = CFrame.new(plazaCenter + Vector3.new(0, 0.10, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(168, 146, 120),
+		Material = Enum.Material.Cobblestone,
+	})
+	CreatePart(plaza, {
+		Name = "FairgroundTrimRing",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.14, 46, 46),
+		CFrame = CFrame.new(plazaCenter + Vector3.new(0, 0.07, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(196, 72, 92),
+		Material = Enum.Material.Brick,
+	})
+
+	local function buildProceduralCabinet(originCF: CFrame, name: string, cabinetCol: Color3, accentCol: Color3, titleText: string, subText: string, isBigWheel: boolean)
+		local cab = Instance.new("Model")
+		cab.Name = name
+		local body = CreatePart(cab, {
+			Name = "CabinetBody",
+			Size = isBigWheel and Vector3.new(4.4, 7.6, 3.0) or Vector3.new(3.6, 6.2, 2.6),
+			CFrame = originCF * CFrame.new(0, isBigWheel and 3.8 or 3.1, 0),
+			Color = cabinetCol,
+			Material = Enum.Material.Metal,
+		})
+		if isBigWheel then
+			local wheel = CreatePart(cab, {
+				Name = "BassWheelDisc",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(0.55, 3.9, 3.9),
+				CFrame = originCF * CFrame.new(0, 5.2, 1.35) * CFrame.Angles(0, math.rad(90), 0),
+				Color = Color3.fromRGB(250, 202, 58),
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+			})
+			CreatePart(cab, {
+				Name = "WheelCenter",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(1.1, 1.1, 1.1),
+				CFrame = wheel.CFrame * CFrame.new(0.25, 0, 0),
+				Color = Color3.fromRGB(54, 186, 248),
+				Material = Enum.Material.SmoothPlastic,
+				CanCollide = false,
+			})
+			CreatePart(cab, {
+				Name = "TopBobber",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(1.3, 1.3, 1.3),
+				CFrame = originCF * CFrame.new(0, 8.4, 0),
+				Color = Color3.fromRGB(238, 56, 68),
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+			})
+		else
+			CreatePart(cab, {
+				Name = "ArcadeScreen",
+				Size = Vector3.new(2.7, 2.4, 0.16),
+				CFrame = originCF * CFrame.new(0, 4.1, 1.32) * CFrame.Angles(math.rad(-10), 0, 0),
+				Color = accentCol,
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+			})
+			CreatePart(cab, {
+				Name = "ControlDeck",
+				Size = Vector3.new(3.4, 0.45, 1.2),
+				CFrame = originCF * CFrame.new(0, 2.55, 1.55),
+				Color = Color3.fromRGB(36, 44, 62),
+				Material = Enum.Material.SmoothPlastic,
+			})
+		end
+		CreateSurfaceSign(
+			cab,
+			originCF * CFrame.new(0, isBigWheel and 7.2 or 5.8, 1.55) * CFrame.Angles(0, math.pi, 0),
+			Vector3.new(4.2, 1.1, 0.14),
+			titleText,
+			subText,
+			accentCol,
+			false
+		)
+		cab.PrimaryPart = body
+		cab.Parent = plaza
+		return body
+	end
+
+	local stations = {
+		{
+			Name = "BigBassWheelStation",
+			Origin = FaceFrontToward(Vector3.new(-57, 0, 84), Vector3.new(-68, 0, 72)),
+			Color = Color3.fromRGB(32, 92, 186),
+			Accent = Color3.fromRGB(64, 224, 255),
+			Title = "ตู้วงล้อปลาใหญ่ Big Bass",
+			Sub = "[E] หมุนวงล้อ · [R] ช้อนปลากัด",
+			PromptAction = "เล่นวงล้อ Big Bass!",
+			Tab = "Minigame_LuckyWheel",
+			AltTab = "Minigame_NetCatch",
+			IsBigWheel = true,
+			MatchHint = "bass",
+			CustomIdx = 1,
+		},
+		{
+			Name = "SpinNWinArcade",
+			Origin = FaceFrontToward(Vector3.new(-90, 0, 64), Vector3.new(-74, 0, 72)),
+			Color = Color3.fromRGB(128, 52, 168),
+			Accent = Color3.fromRGB(248, 168, 255),
+			Title = "ตู้หมุน Spin N Win",
+			Sub = "[E] หมุนวงล้อ · [R] จับคู่ไข่มุก",
+			PromptAction = "เล่นตู้ Spin N Win!",
+			Tab = "Minigame_LuckyWheel",
+			AltTab = "Minigame_MemoryPearl",
+			IsBigWheel = false,
+			MatchHint = "spin",
+			CustomIdx = 2,
+		},
+		{
+			Name = "CrazyCurvesArcade",
+			Origin = FaceFrontToward(Vector3.new(-62, 0, 93), Vector3.new(-72, 0, 76)),
+			Color = Color3.fromRGB(184, 54, 62),
+			Accent = Color3.fromRGB(255, 210, 78),
+			Title = "ตู้อาร์เคด Crazy Curves",
+			Sub = "[E] ฝึกกระจก · [R] ฝึกล่องน้ำเชี่ยว",
+			PromptAction = "เล่นตู้ Crazy Curves!",
+			Tab = "Minigame_Mirror",
+			AltTab = "Minigame_Current",
+			IsBigWheel = false,
+			MatchHint = "crazy",
+			CustomIdx = 3,
+		},
+		{
+			Name = "DropZoneArcade",
+			Origin = FaceFrontToward(Vector3.new(-88, 0, 89), Vector3.new(-74, 0, 76)),
+			Color = Color3.fromRGB(46, 138, 108),
+			Accent = Color3.fromRGB(108, 248, 178),
+			Title = "ตู้อาร์เคด Drop Zone",
+			Sub = "[E] ฝึกโล่ป้องกัน · [R] ช้อนปลากัด",
+			PromptAction = "เล่นตู้ Drop Zone!",
+			Tab = "Minigame_Shield",
+			AltTab = "Minigame_NetCatch",
+			IsBigWheel = false,
+			MatchHint = "drop",
+			CustomIdx = 4,
+		},
+	}
+
+	local function pickArcadeTemplate(matchHint: string, fallbackIdx: number): Instance?
+		if #CustomAssets.Minigames == 0 then
+			return nil
+		end
+		for _, item in ipairs(CustomAssets.Minigames) do
+			if string.find(string.lower(item.Name), matchHint) then
+				return item
+			end
+		end
+		return CustomAssets.Minigames[((fallbackIdx - 1) % #CustomAssets.Minigames) + 1]
+	end
+
+	for _, st in ipairs(stations) do
+		local anchorPart: BasePart? = nil
+		local tpl = pickArcadeTemplate(st.MatchHint, st.CustomIdx)
+		if tpl then
+			local _, yaw, _ = st.Origin:ToEulerAnglesYXZ()
+			local customCab = CloneCustomAsset(tpl, st.Origin.Position, yaw, st.IsBigWheel and 7.8 or 6.8, {
+				Parent = plaza,
+				CanCollide = true,
+				CanQuery = true,
+				SinkY = 0.05,
+			})
+			anchorPart = customCab.PrimaryPart or customCab:FindFirstChildWhichIsA("BasePart", true)
+			if anchorPart then
+				CreateSurfaceSign(
+					customCab,
+					st.Origin * CFrame.new(0, 7.6, 1.5) * CFrame.Angles(0, math.pi, 0),
+					Vector3.new(4.4, 1.1, 0.14),
+					st.Title,
+					st.Sub,
+					st.Accent,
+					true
+				)
+			end
+		end
+		if not anchorPart then
+			anchorPart = buildProceduralCabinet(st.Origin, st.Name, st.Color, st.Accent, st.Title, st.Sub, st.IsBigWheel)
+		end
+
+		if anchorPart and callbacks and callbacks.OnOpenShop then
+			local p1 = Instance.new("ProximityPrompt")
+			p1.Name = st.Name .. "_Prompt"
+			p1.ObjectText = st.Title
+			p1.ActionText = st.PromptAction
+			p1.KeyboardKeyCode = Enum.KeyCode.E
+			p1.HoldDuration = 0
+			p1.MaxActivationDistance = 14
+			p1.Parent = anchorPart
+			p1.Triggered:Connect(function(plr)
+				callbacks.OnOpenShop(plr, st.Tab)
+			end)
+
+			if st.AltTab then
+				local altLabels = {
+					Minigame_NetCatch = "เล่นมินิเกมช้อนปลากัด",
+					Minigame_MemoryPearl = "เล่นมินิเกมจับคู่ปลากัด",
+					Minigame_Current = "เล่นมินิเกมฝึกล่องน้ำเชี่ยว",
+				}
+				local p2 = Instance.new("ProximityPrompt")
+				p2.Name = st.Name .. "_AltPrompt"
+				p2.ObjectText = st.Title
+				p2.ActionText = altLabels[st.AltTab] or "เล่นมินิเกมเสริม"
+				p2.KeyboardKeyCode = Enum.KeyCode.R
+				p2.UIOffset = Vector2.new(0, 68)
+				p2.HoldDuration = 0
+				p2.MaxActivationDistance = 14
+				p2.Parent = anchorPart
+				p2.Triggered:Connect(function(plr)
+					callbacks.OnOpenShop(plr, st.AltTab)
+				end)
+			end
+		end
+	end
+
+	-- Fairground floral perimeter, Sakura trees, rocks & lanterns
+	for i, dPos in ipairs({
+		Vector3.new(-54, 0, 62), Vector3.new(-92, 0, 88), Vector3.new(-54, 0, 96), Vector3.new(-94, 0, 78),
+	}) do
+		BuildFlowerBush(plaza, dPos, (i % 2 == 0) and Color3.fromRGB(255, 208, 72) or Color3.fromRGB(255, 136, 184), 1.15, 1200 + i)
+		BuildFoliagePlant(plaza, dPos + Vector3.new(1.8, 0, -1.4), 1210 + i, 1.05)
+	end
+	BuildSakuraTree(plaza, Vector3.new(-96, 0, 82), 1220)
+	BuildSakuraTree(plaza, Vector3.new(-52, 0, 92), 1221)
+	BuildRockFormation(plaza, Vector3.new(-88, 0, 94), 1222, 1.15)
+	BuildVillageLantern(plaza, Vector3.new(-60, 0, 68), plazaCenter)
+	BuildVillageLantern(plaza, Vector3.new(-86, 0, 84), plazaCenter)
+
+	plaza.Parent = parent
 end
 
 -- =====================================================================
@@ -1823,11 +3127,144 @@ local function WeldCarPart(chassis: BasePart, part: BasePart)
 	w.Parent = part
 end
 
-local function BuildCruiserModel(originCF: CFrame, paintColor: Color3, isStaticDisplay: boolean): (Model, VehicleSeat?)
-	local car = Instance.new("Model")
-	car.Name = isStaticDisplay and "DisplayVillageCruiser" or "PlayerVillageCruiser"
+local SUPERCAR_STYLES = {
+	{ Name = "2023 Rosh Sport (น้ำเงิน)", Body = Color3.fromRGB(36, 102, 224), Accent = Color3.fromRGB(255, 220, 88), Rim = Color3.fromRGB(220, 226, 236), WingH = 0.85 },
+	{ Name = "2019 Hypercar (ขาวมุก)", Body = Color3.fromRGB(242, 246, 252), Accent = Color3.fromRGB(48, 206, 255), Rim = Color3.fromRGB(36, 42, 54), WingH = 1.05 },
+	{ Name = "Shadow GT (ดำด้าน)", Body = Color3.fromRGB(34, 38, 46), Accent = Color3.fromRGB(238, 56, 72), Rim = Color3.fromRGB(245, 194, 66), WingH = 0.72 },
+	{ Name = "Exotic Wedge (เงินสปอร์ต)", Body = Color3.fromRGB(198, 214, 232), Accent = Color3.fromRGB(255, 152, 48), Rim = Color3.fromRGB(238, 202, 78), WingH = 0.92 },
+}
 
-	local function makeCarPart(name: string, shape, sizeVec: Vector3, col: Color3, mat, offsetCF: CFrame, collide: boolean?, trans: number?)
+local function GetCarVariantCount(): number
+	if #CustomAssets.Cars > 0 then
+		return #CustomAssets.Cars
+	end
+	return #SUPERCAR_STYLES
+end
+
+local function BuildCruiserModel(originCF: CFrame, paintColor: Color3, isStaticDisplay: boolean, variantIndex: number?): (Model, VehicleSeat?, string)
+	local vIdx = variantIndex or 1
+
+	if #CustomAssets.Cars > 0 then
+		local carIdx = ((vIdx - 1) % #CustomAssets.Cars) + 1
+		local tpl = CustomAssets.Cars[carIdx]
+		local car = Instance.new("Model")
+		car.Name = isStaticDisplay and ("DisplayCustomCar_" .. tpl.Name) or ("PlayerCustomCar_" .. tpl.Name)
+
+		local visualClone = CloneCustomAsset(tpl, Vector3.new(0, 0, 0), 0, nil, {
+			KeepScripts = false,
+			Static = true,
+			Anchored = true,
+			CanCollide = false,
+			CanQuery = isStaticDisplay,
+			SinkY = 0,
+		})
+		local okBox, cfBox, szBox = pcall(function()
+			return visualClone:GetBoundingBox()
+		end)
+		local yawAlign = 0
+		if okBox and szBox then
+			local maxHoriz = math.max(szBox.X, szBox.Z)
+			if maxHoriz > 0.1 then
+				local targetLen = 11.0
+				local scaleRatio = math.clamp(targetLen / maxHoriz, 0.25, 3.0)
+				pcall(function()
+					visualClone:ScaleTo(scaleRatio)
+				end)
+			end
+			local _, cf2, sz2 = pcall(function()
+				return visualClone:GetBoundingBox()
+			end)
+			if sz2 and sz2.X > sz2.Z * 1.15 then
+				yawAlign = math.rad(90)
+			end
+		end
+
+		-- Place visual clone flush onto originCF
+		local okFinal, cfFinal, szFinal = pcall(function()
+			return visualClone:GetBoundingBox()
+		end)
+		if okFinal and cfFinal and szFinal then
+			local pCF = visualClone:GetPivot()
+			local minY = cfFinal.Position.Y - (szFinal.Y * 0.5)
+			local liftY = pCF.Position.Y - minY
+			visualClone:PivotTo(originCF * CFrame.new(0, liftY + 0.05, 0) * CFrame.Angles(0, yawAlign, 0))
+		else
+			visualClone:PivotTo(originCF * CFrame.new(0, 1.5, 0) * CFrame.Angles(0, yawAlign, 0))
+		end
+
+		if isStaticDisplay then
+			visualClone.Parent = car
+			for _, desc in ipairs(visualClone:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					desc.Anchored = true
+					desc.CanCollide = false
+					desc.CanQuery = true
+				end
+			end
+			car.PrimaryPart = visualClone.PrimaryPart or visualClone:FindFirstChildWhichIsA("BasePart", true)
+			return car, nil, tpl.Name
+		end
+
+		local chassis = Instance.new("Part")
+		chassis.Name = "Chassis"
+		chassis.Size = Vector3.new(5.0, 1.2, 9.6)
+		chassis.Transparency = 1
+		chassis.Anchored = false
+		chassis.CanCollide = true
+		chassis.CanQuery = false
+		chassis.TopSurface = Enum.SurfaceType.Smooth
+		chassis.BottomSurface = Enum.SurfaceType.Smooth
+		chassis.CustomPhysicalProperties = PhysicalProperties.new(1.2, 0.05, 0.0, 100, 100)
+		chassis.CFrame = originCF * CFrame.new(0, 1.4, 0)
+		chassis.Parent = car
+		car.PrimaryPart = chassis
+
+		visualClone.Parent = car
+		for _, desc in ipairs(visualClone:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				desc.Anchored = false
+				desc.CanCollide = false
+				desc.CanQuery = false
+				desc.Massless = true
+				WeldCarPart(chassis, desc)
+			end
+		end
+
+		local vs = Instance.new("VehicleSeat")
+		vs.Name = "DriverSeat"
+		vs.Size = Vector3.new(2.2, 0.6, 2.2)
+		vs.Transparency = 1
+		vs.MaxSpeed = 52
+		vs.Torque = 24
+		vs.TurnSpeed = 1.75
+		vs.HeadsUpDisplay = false
+		vs.Anchored = false
+		vs.CanCollide = false
+		vs.CFrame = originCF * CFrame.new(0, 2.0, 0.25)
+		vs.Parent = car
+		WeldCarPart(chassis, vs)
+
+		local bg = Instance.new("BodyGyro")
+		bg.Name = "UprightStabilizer"
+		bg.MaxTorque = Vector3.new(400000, 0, 400000)
+		bg.P = 18000
+		bg.D = 900
+		bg.CFrame = CFrame.new()
+		bg.Parent = chassis
+
+		return car, vs, tpl.Name
+	end
+
+	-- Upgraded 4-style sleek Supercar procedural builder
+	local style = SUPERCAR_STYLES[((vIdx - 1) % #SUPERCAR_STYLES) + 1]
+	local bodyCol = isStaticDisplay and style.Body or (paintColor or style.Body)
+	local accentCol = style.Accent
+	local rimCol = style.Rim
+
+	local car = Instance.new("Model")
+	car.Name = isStaticDisplay and "DisplayVillageSupercar" or "PlayerVillageSupercar"
+
+	local function makeCarPart(name: string, shape, sizeVec: Vector3, col: Color3, mat, offsetCF: CFrame, collide: boolean?, trans: number?, refl: number?)
 		local p = Instance.new("Part")
 		p.Name = name
 		p.Shape = shape or Enum.PartType.Block
@@ -1835,6 +3272,7 @@ local function BuildCruiserModel(originCF: CFrame, paintColor: Color3, isStaticD
 		p.Color = col
 		p.Material = mat or Enum.Material.SmoothPlastic
 		p.Transparency = trans or 0
+		p.Reflectance = refl or 0
 		p.Anchored = isStaticDisplay
 		p.CanCollide = (collide == true)
 		p.CanQuery = isStaticDisplay
@@ -1846,67 +3284,77 @@ local function BuildCruiserModel(originCF: CFrame, paintColor: Color3, isStaticD
 		return p
 	end
 
-	local chassis = makeCarPart("Chassis", Enum.PartType.Block, Vector3.new(4.8, 1.1, 8.8), paintColor, Enum.Material.SmoothPlastic, CFrame.new(0, 1.5, 0), true, 0)
+	local chassis = makeCarPart("Chassis", Enum.PartType.Block, Vector3.new(5.1, 0.95, 9.8), Color3.fromRGB(24, 28, 36), Enum.Material.Metal, CFrame.new(0, 1.35, 0), true, 0, 0.08)
 	if not isStaticDisplay then
 		chassis.CustomPhysicalProperties = PhysicalProperties.new(1.2, 0.05, 0.0, 100, 100)
 	end
 	car.PrimaryPart = chassis
 
-	-- Aerodynamic Sport Hood, Racing Stripe, Fenders, Windshield & Spoiler
-	local hood = makeCarPart("SportHood", Enum.PartType.Block, Vector3.new(4.5, 0.55, 3.2), paintColor, Enum.Material.SmoothPlastic, CFrame.new(0, 2.15, -2.5) * CFrame.Angles(math.rad(6), 0, 0), false, 0)
-	local stripe = makeCarPart("RacingStripe", Enum.PartType.Block, Vector3.new(1.1, 0.58, 8.6), Color3.fromRGB(255, 232, 118), Enum.Material.SmoothPlastic, CFrame.new(0, 1.82, 0), false, 0)
-	local rearDeck = makeCarPart("RearDeck", Enum.PartType.Block, Vector3.new(4.6, 0.65, 2.4), paintColor, Enum.Material.SmoothPlastic, CFrame.new(0, 2.2, 3.0), false, 0)
-	local spoiler = makeCarPart("SportSpoiler", Enum.PartType.Block, Vector3.new(4.9, 0.22, 0.95), Color3.fromRGB(28, 34, 48), Enum.Material.Metal, CFrame.new(0, 3.05, 4.0) * CFrame.Angles(math.rad(10), 0, 0), false, 0)
-	local windshield = makeCarPart("Windshield", Enum.PartType.Block, Vector3.new(4.3, 1.35, 0.22), Color3.fromRGB(185, 236, 255), Enum.Material.SmoothPlastic, CFrame.new(0, 2.85, -1.0) * CFrame.Angles(math.rad(-28), 0, 0), false, 0.45)
+	local partsToWeld = {}
+	local function addPart(name: string, shape, sizeVec: Vector3, col: Color3, mat, offsetCF: CFrame, trans: number?, refl: number?)
+		local p = makeCarPart(name, shape, sizeVec, col, mat, offsetCF, false, trans, refl)
+		table.insert(partsToWeld, p)
+		return p
+	end
 
-	for _, xSide in ipairs({ -1.75, 1.75 }) do
-		local hl = makeCarPart("Headlight", Enum.PartType.Ball, Vector3.new(0.75, 0.55, 0.45), Color3.fromRGB(255, 248, 195), Enum.Material.Neon, CFrame.new(xSide, 1.75, -4.35), false, 0)
-		local tl = makeCarPart("Taillight", Enum.PartType.Block, Vector3.new(0.95, 0.36, 0.22), Color3.fromRGB(248, 58, 68), Enum.Material.Neon, CFrame.new(xSide, 1.85, 4.42), false, 0)
-		if not isStaticDisplay then
-			WeldCarPart(chassis, hl)
-			WeldCarPart(chassis, tl)
-		end
+	-- Low wedge nose, sculpted body, side air intakes, tinted cockpit canopy & rear diffuser
+	addPart("FrontSplitter", Enum.PartType.Block, Vector3.new(5.3, 0.22, 1.4), Color3.fromRGB(22, 24, 30), Enum.Material.Metal, CFrame.new(0, 0.92, -4.55))
+	addPart("FrontAccentLip", Enum.PartType.Block, Vector3.new(4.9, 0.12, 0.35), accentCol, Enum.Material.Neon, CFrame.new(0, 0.96, -5.18))
+	addPart("AeroHood", Enum.PartType.Block, Vector3.new(4.8, 0.62, 3.6), bodyCol, Enum.Material.SmoothPlastic, CFrame.new(0, 1.88, -2.9) * CFrame.Angles(math.rad(8), 0, 0), 0, 0.14)
+	addPart("CenterBody", Enum.PartType.Block, Vector3.new(5.1, 0.85, 4.4), bodyCol, Enum.Material.SmoothPlastic, CFrame.new(0, 1.72, 0.4), 0, 0.14)
+	addPart("RacingStripe", Enum.PartType.Block, Vector3.new(0.85, 0.66, 9.2), accentCol, Enum.Material.SmoothPlastic, CFrame.new(0, 1.76, -0.1))
+	addPart("CockpitCanopy", Enum.PartType.Block, Vector3.new(4.2, 1.05, 3.4), Color3.fromRGB(28, 42, 62), Enum.Material.Glass, CFrame.new(0, 2.52, 0.15), 0.32, 0.25)
+	addPart("Windshield", Enum.PartType.Block, Vector3.new(4.15, 1.28, 0.22), Color3.fromRGB(175, 228, 255), Enum.Material.Glass, CFrame.new(0, 2.48, -1.55) * CFrame.Angles(math.rad(-42), 0, 0), 0.38, 0.28)
+	addPart("RearEngineDeck", Enum.PartType.Block, Vector3.new(4.8, 0.72, 2.7), bodyCol, Enum.Material.SmoothPlastic, CFrame.new(0, 2.02, 3.35) * CFrame.Angles(math.rad(-4), 0, 0), 0, 0.14)
+	addPart("RearDiffuser", Enum.PartType.Block, Vector3.new(4.9, 0.42, 0.8), Color3.fromRGB(20, 24, 30), Enum.Material.Metal, CFrame.new(0, 1.05, 4.8))
+	addPart("GTWing", Enum.PartType.Block, Vector3.new(5.4, 0.20, 1.15), Color3.fromRGB(24, 28, 36), Enum.Material.Metal, CFrame.new(0, 2.35 + style.WingH, 4.45) * CFrame.Angles(math.rad(10), 0, 0))
+	addPart("GTWingTrim", Enum.PartType.Block, Vector3.new(5.45, 0.10, 0.24), accentCol, Enum.Material.Neon, CFrame.new(0, 2.38 + style.WingH, 4.98) * CFrame.Angles(math.rad(10), 0, 0))
+
+	for _, xSide in ipairs({ -2.42, 2.42 }) do
+		addPart("SideSkirt", Enum.PartType.Block, Vector3.new(0.45, 0.34, 6.2), accentCol, Enum.Material.SmoothPlastic, CFrame.new(xSide, 1.08, 0.1))
+		addPart("SideIntake", Enum.PartType.Block, Vector3.new(0.48, 0.72, 1.8), Color3.fromRGB(22, 26, 34), Enum.Material.Metal, CFrame.new(xSide, 1.82, 1.65))
+		addPart("WingStrut", Enum.PartType.Block, Vector3.new(0.18, style.WingH, 0.42), Color3.fromRGB(32, 36, 44), Enum.Material.Metal, CFrame.new(xSide * 0.62, 2.2 + style.WingH * 0.45, 4.4))
+	end
+
+	for _, xSide in ipairs({ -1.78, 1.78 }) do
+		addPart("HeadlightDRL", Enum.PartType.Block, Vector3.new(1.05, 0.28, 0.35), Color3.fromRGB(235, 248, 255), Enum.Material.Neon, CFrame.new(xSide, 1.56, -4.85))
+		addPart("TaillightBar", Enum.PartType.Block, Vector3.new(1.25, 0.26, 0.22), Color3.fromRGB(255, 52, 68), Enum.Material.Neon, CFrame.new(xSide, 1.78, 4.88))
+		addPart("ExhaustTip", Enum.PartType.Cylinder, Vector3.new(0.45, 0.42, 0.42), Color3.fromRGB(190, 202, 214), Enum.Material.Metal, CFrame.new(xSide * 0.52, 1.08, 5.05) * CFrame.Angles(0, math.rad(90), 0))
 	end
 
 	for _, wOff in ipairs({
-		Vector3.new(-2.45, 1.1, -2.7),
-		Vector3.new(2.45, 1.1, -2.7),
-		Vector3.new(-2.45, 1.1, 2.7),
-		Vector3.new(2.45, 1.1, 2.7),
+		Vector3.new(-2.55, 1.08, -3.0),
+		Vector3.new(2.55, 1.08, -3.0),
+		Vector3.new(-2.55, 1.08, 3.0),
+		Vector3.new(2.55, 1.08, 3.0),
 	}) do
-		local wheel = makeCarPart("Wheel", Enum.PartType.Cylinder, Vector3.new(0.75, 2.1, 2.1), Color3.fromRGB(26, 30, 38), Enum.Material.SmoothPlastic, CFrame.new(wOff) * CFrame.Angles(0, 0, math.rad(90)), false, 0)
-		local rim = makeCarPart("WheelRim", Enum.PartType.Cylinder, Vector3.new(0.80, 1.15, 1.15), Color3.fromRGB(238, 198, 78), Enum.Material.Metal, CFrame.new(wOff) * CFrame.Angles(0, 0, math.rad(90)), false, 0)
-		if not isStaticDisplay then
-			WeldCarPart(chassis, wheel)
-			WeldCarPart(chassis, rim)
-		end
+		addPart("SportTire", Enum.PartType.Cylinder, Vector3.new(0.85, 2.18, 2.18), Color3.fromRGB(24, 28, 34), Enum.Material.SmoothPlastic, CFrame.new(wOff) * CFrame.Angles(0, 0, math.rad(90)))
+		addPart("AlloyRim", Enum.PartType.Cylinder, Vector3.new(0.90, 1.32, 1.32), rimCol, Enum.Material.Metal, CFrame.new(wOff) * CFrame.Angles(0, 0, math.rad(90)))
 	end
 
 	local seat: VehicleSeat? = nil
 	if not isStaticDisplay then
-		WeldCarPart(chassis, hood)
-		WeldCarPart(chassis, stripe)
-		WeldCarPart(chassis, rearDeck)
-		WeldCarPart(chassis, spoiler)
-		WeldCarPart(chassis, windshield)
+		for _, p in ipairs(partsToWeld) do
+			WeldCarPart(chassis, p)
+		end
 
 		local vs = Instance.new("VehicleSeat")
 		vs.Name = "DriverSeat"
 		vs.Size = Vector3.new(2.2, 0.6, 2.2)
 		vs.Color = Color3.fromRGB(36, 42, 56)
 		vs.Material = Enum.Material.Fabric
-		vs.MaxSpeed = 46
-		vs.Torque = 20
-		vs.TurnSpeed = 1.6
+		vs.MaxSpeed = 52
+		vs.Torque = 24
+		vs.TurnSpeed = 1.75
 		vs.HeadsUpDisplay = false
 		vs.Anchored = false
 		vs.CanCollide = false
-		vs.CFrame = originCF * CFrame.new(0, 2.05, 0.35)
+		vs.CFrame = originCF * CFrame.new(0, 1.95, 0.25)
 		vs.Parent = car
 		WeldCarPart(chassis, vs)
 		seat = vs
 
-		-- Keep cruiser upright over bridges & curves so kids never flip upside down!
+		-- Keep supercar upright over bridges & curves so kids never flip upside down!
 		local bg = Instance.new("BodyGyro")
 		bg.Name = "UprightStabilizer"
 		bg.MaxTorque = Vector3.new(400000, 0, 400000)
@@ -1916,10 +3364,10 @@ local function BuildCruiserModel(originCF: CFrame, paintColor: Color3, isStaticD
 		bg.Parent = chassis
 	end
 
-	return car, seat
+	return car, seat, style.Name
 end
 
-function WorldBuilder.SpawnPlayerCruiser(player: Player, customSpawnCF: CFrame?)
+function WorldBuilder.SpawnPlayerCruiser(player: Player, customSpawnCF: CFrame?, variantIndex: number?)
 	if not player or not player.Parent then
 		return false, "ไม่พบผู้เล่น"
 	end
@@ -1951,17 +3399,15 @@ function WorldBuilder.SpawnPlayerCruiser(player: Player, customSpawnCF: CFrame?)
 		end
 	end
 
-	local palette = {
-		Color3.fromRGB(238, 58, 68),
-		Color3.fromRGB(48, 152, 248),
-		Color3.fromRGB(52, 204, 132),
-		Color3.fromRGB(168, 82, 245),
-		Color3.fromRGB(248, 168, 42),
-	}
-	local paint = palette[(math.abs(player.UserId) % #palette) + 1]
+	local chosenVariant = variantIndex or PlayerCarVariant[player.UserId]
+	if not chosenVariant then
+		chosenVariant = (math.abs(player.UserId) % math.max(1, GetCarVariantCount())) + 1
+		PlayerCarVariant[player.UserId] = chosenVariant
+	end
 
+	local style = SUPERCAR_STYLES[((chosenVariant - 1) % #SUPERCAR_STYLES) + 1]
 	local worldFolder = Workspace:FindFirstChild("WorldDecor") or Workspace
-	local carModel, seat = BuildCruiserModel(spawnCF, paint, false)
+	local carModel, seat, carLabel = BuildCruiserModel(spawnCF, style.Body, false, chosenVariant)
 	carModel.Parent = worldFolder
 
 	PlayerVehicles[player.UserId] = {
@@ -1978,7 +3424,7 @@ function WorldBuilder.SpawnPlayerCruiser(player: Player, customSpawnCF: CFrame?)
 			end
 		end)
 	end
-	return true, "เสกรถสปอร์ตมินิชมหมู่บ้านแล้ว! กด [W/A/S/D] ขับเที่ยวตามทางโค้งได้เลย!"
+	return true, string.format("เสกรถซูเปอร์คาร์ [%s] แล้ว! กด [W/A/S/D] ขับชมหมู่บ้านได้เลย!", carLabel)
 end
 
 function WorldBuilder.CleanupPlayer(player: Player)
@@ -1990,6 +3436,7 @@ function WorldBuilder.CleanupPlayer(player: Player)
 		entry.Model:Destroy()
 	end
 	PlayerVehicles[player.UserId] = nil
+	PlayerCarVariant[player.UserId] = nil
 end
 
 local function BuildSportCarSpawnerPad(parent: Instance, origin: CFrame, padIndex: number, displayColor: Color3)
@@ -1998,50 +3445,56 @@ local function BuildSportCarSpawnerPad(parent: Instance, origin: CFrame, padInde
 
 	local padBase = CreatePart(padModel, {
 		Name = "SpawnerPad",
-		Size = Vector3.new(9.5, 0.28, 13.5),
+		Size = Vector3.new(10.5, 0.28, 14.5),
 		CFrame = origin * CFrame.new(0, 0.14, 0),
 		Color = Color3.fromRGB(34, 44, 66),
 		Material = Enum.Material.Slate,
 	})
 	CreatePart(padModel, {
 		Name = "NeonRim",
-		Size = Vector3.new(9.9, 0.18, 13.9),
+		Size = Vector3.new(10.9, 0.18, 14.9),
 		CFrame = origin * CFrame.new(0, 0.10, 0),
 		Color = Color3.fromRGB(64, 214, 255),
 		Material = Enum.Material.Neon,
 	})
 
-	local displayCar = BuildCruiserModel(origin * CFrame.new(0, 0.25, -1.2), displayColor, true)
+	-- Protective Roadbarrier props flanking the supercar pad
+	BuildRoadBarrier(padModel, origin * CFrame.new(-5.8, 0, 0) * CFrame.Angles(0, math.rad(90), 0))
+	BuildRoadBarrier(padModel, origin * CFrame.new(5.8, 0, 0) * CFrame.Angles(0, math.rad(-90), 0))
+
+	local currentPadVariant = ((padIndex - 1) % math.max(1, GetCarVariantCount())) + 1
+	local displayCar, _, initialCarName = BuildCruiserModel(origin * CFrame.new(0, 0.25, -1.0), displayColor, true, currentPadVariant)
 	displayCar.Parent = padModel
 
 	local signPost = CreatePart(padModel, {
 		Name = "CarSignPost",
 		Size = Vector3.new(0.45, 4.8, 0.45),
-		CFrame = origin * CFrame.new(-4.2, 2.4, 5.2),
+		CFrame = origin * CFrame.new(-4.5, 2.4, 5.5),
 		Color = Color3.fromRGB(92, 58, 34),
 		Material = Enum.Material.Wood,
 	})
 	CreateSurfaceSign(
 		padModel,
 		signPost.CFrame * CFrame.new(0, 2.1, 0),
-		Vector3.new(6.8, 2.1, 0.30),
-		"จุดเสกรถสปอร์ตชมหมู่บ้าน",
-		"กด [E] เรียกรถขับชมวิวตามทางโค้งฟรี!",
+		Vector3.new(7.4, 2.2, 0.30),
+		"โชว์รูมรถสปอร์ตหมู่บ้าน",
+		"[E] เรียกรถขับชมวิว · [R] เปลี่ยนรุ่นรถ (" .. initialCarName .. ")",
 		Color3.fromRGB(64, 218, 255),
 		true
 	)
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "SpawnCruiserPrompt"
-	prompt.ObjectText = "จุดเรียกรถสปอร์ตมินิ"
+	prompt.ObjectText = "จุดเรียกรถซูเปอร์คาร์"
 	prompt.ActionText = "เสกรถสปอร์ตขับชมหมู่บ้านฟรี!"
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = 15
 	prompt.Parent = padBase
 	prompt.Triggered:Connect(function(plr)
-		local spawnOutCF = origin * CFrame.new(0, 0.6, 10.5)
-		local _, msg = WorldBuilder.SpawnPlayerCruiser(plr, spawnOutCF)
+		PlayerCarVariant[plr.UserId] = currentPadVariant
+		local spawnOutCF = origin * CFrame.new(0, 0.6, 11.2)
+		local _, msg = WorldBuilder.SpawnPlayerCruiser(plr, spawnOutCF, currentPadVariant)
 		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 		local notify = remotes and remotes:FindFirstChild("Notify")
 		if notify then
@@ -2049,7 +3502,270 @@ local function BuildSportCarSpawnerPad(parent: Instance, origin: CFrame, padInde
 		end
 	end)
 
+	local switchPrompt = Instance.new("ProximityPrompt")
+	switchPrompt.Name = "SwitchCarModelPrompt"
+	switchPrompt.ObjectText = "เปลี่ยนรุ่นรถสปอร์ต"
+	switchPrompt.ActionText = "สลับรุ่นรถสปอร์ต"
+	switchPrompt.KeyboardKeyCode = Enum.KeyCode.R
+	switchPrompt.UIOffset = Vector2.new(0, 68)
+	switchPrompt.HoldDuration = 0
+	switchPrompt.MaxActivationDistance = 15
+	switchPrompt.Parent = padBase
+	switchPrompt.Triggered:Connect(function(plr)
+		local count = math.max(1, GetCarVariantCount())
+		currentPadVariant = (currentPadVariant % count) + 1
+		PlayerCarVariant[plr.UserId] = currentPadVariant
+		if displayCar and displayCar.Parent then
+			displayCar:Destroy()
+		end
+		local nextCar, _, carName = BuildCruiserModel(origin * CFrame.new(0, 0.25, -1.0), displayColor, true, currentPadVariant)
+		nextCar.Parent = padModel
+		displayCar = nextCar
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local notify = remotes and remotes:FindFirstChild("Notify")
+		if notify then
+			notify:FireClient(plr, "เปลี่ยนเป็นรถรุ่น: " .. carName .. " แล้ว! กด [E] เพื่อขับได้เลย", false)
+		end
+	end)
+
 	padModel.Parent = parent
+end
+
+function WorldBuilder.LaunchCelebrationFireworks(centerPos: Vector3?, waves: number?, isGrandArena: boolean?)
+	local originCenter = centerPos or Vector3.new(0, 0, 2)
+	local totalWaves = math.clamp(waves or 4, 1, 8)
+	local useArenaPads = (isGrandArena ~= false) and (#ArenaFireworkPads > 0)
+
+	-- Activate HD Fireworks Skybox temporarily if present in CustomAssets.Fireworks
+	local physicalFireworks = {}
+	local skyTemplate: Sky? = nil
+	for _, fwItem in ipairs(CustomAssets.Fireworks) do
+		if fwItem:IsA("Sky") then
+			skyTemplate = fwItem
+		else
+			local embeddedSky = fwItem:FindFirstChildWhichIsA("Sky", true)
+			if embeddedSky then
+				skyTemplate = embeddedSky
+			end
+			if fwItem:IsA("BasePart") or fwItem:FindFirstChildWhichIsA("BasePart", true) then
+				table.insert(physicalFireworks, fwItem)
+			end
+		end
+	end
+	if skyTemplate then
+		FireworkSkyToken += 1
+		local mySkyToken = FireworkSkyToken
+		local oldSky = Lighting:FindFirstChild("VictoryFireworksSky")
+		if oldSky then
+			oldSky:Destroy()
+		end
+		local activeSky = skyTemplate:Clone()
+		activeSky.Name = "VictoryFireworksSky"
+		activeSky.Parent = Lighting
+		local skyDur = math.max(4.5, totalWaves * 0.9 + 2.5)
+		task.delay(skyDur, function()
+			if FireworkSkyToken == mySkyToken and activeSky and activeSky.Parent then
+				activeSky:Destroy()
+			end
+		end)
+	end
+
+	local fxFolder = Workspace:FindFirstChild("CelebrationFireworksFX")
+	if not fxFolder then
+		fxFolder = Instance.new("Folder")
+		fxFolder.Name = "CelebrationFireworksFX"
+		fxFolder.Parent = Workspace
+	end
+
+	local palette = {
+		Color3.fromRGB(255, 212, 68),
+		Color3.fromRGB(255, 118, 184),
+		Color3.fromRGB(64, 224, 255),
+		Color3.fromRGB(255, 86, 86),
+		Color3.fromRGB(112, 248, 148),
+		Color3.fromRGB(196, 122, 255),
+	}
+
+	local function spawnSingleRocket(launchPos: Vector3, burstHeight: number, color: Color3, customIdx: number)
+		-- If user placed physical 3D Fireworks models in CustomModels, also trigger at the burst apex
+		if #physicalFireworks > 0 then
+			local tpl = physicalFireworks[((customIdx - 1) % #physicalFireworks) + 1]
+			local customBurst = CloneCustomAsset(tpl, launchPos + Vector3.new(0, burstHeight, 0), math.random() * math.pi * 2, nil, {
+				KeepScripts = true,
+				Static = true,
+				Anchored = true,
+				CanCollide = false,
+				CanQuery = false,
+				Parent = fxFolder,
+				SinkY = 0,
+			})
+			for _, desc in ipairs(customBurst:GetDescendants()) do
+				if desc:IsA("ParticleEmitter") then
+					desc.Enabled = true
+					pcall(function()
+						desc:Emit(45)
+					end)
+				elseif desc:IsA("Sound") then
+					pcall(function()
+						desc:Play()
+					end)
+				end
+			end
+			Debris:AddItem(customBurst, 6.0)
+		end
+
+		local rocket = Instance.new("Part")
+		rocket.Name = "FireworkRocket"
+		rocket.Shape = Enum.PartType.Ball
+		rocket.Size = Vector3.new(0.75, 0.75, 0.75)
+		rocket.Color = Color3.fromRGB(255, 242, 168)
+		rocket.Material = Enum.Material.Neon
+		rocket.Anchored = true
+		rocket.CanCollide = false
+		rocket.CanQuery = false
+		rocket.CFrame = CFrame.new(launchPos + Vector3.new(0, 1.2, 0))
+		rocket.Parent = fxFolder
+
+		local att0 = Instance.new("Attachment")
+		att0.Position = Vector3.new(0, 0.3, 0)
+		att0.Parent = rocket
+		local att1 = Instance.new("Attachment")
+		att1.Position = Vector3.new(0, -0.3, 0)
+		att1.Parent = rocket
+
+		local trail = Instance.new("Trail")
+		trail.Attachment0 = att0
+		trail.Attachment1 = att1
+		trail.Color = ColorSequence.new(Color3.fromRGB(255, 224, 110), color)
+		trail.Lifetime = 0.55
+		trail.LightEmission = 1
+		trail.WidthScale = NumberSequence.new(1, 0)
+		trail.Parent = rocket
+
+		local riseEm = Instance.new("ParticleEmitter")
+		riseEm.Color = ColorSequence.new(Color3.fromRGB(255, 220, 110))
+		riseEm.LightEmission = 1
+		riseEm.Size = NumberSequence.new(0.35, 0.05)
+		riseEm.Lifetime = NumberRange.new(0.3, 0.5)
+		riseEm.Rate = 45
+		riseEm.Speed = NumberRange.new(2, 6)
+		riseEm.Parent = rocket
+
+		local targetPos = launchPos + Vector3.new(math.random(-5, 5), burstHeight, math.random(-5, 5))
+		local flightTime = 0.65 + math.random() * 0.32
+		local tw = TweenService:Create(rocket, TweenInfo.new(flightTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = targetPos,
+		})
+		tw:Play()
+
+		task.delay(flightTime, function()
+			if not rocket.Parent then
+				return
+			end
+			rocket.Transparency = 1
+			riseEm.Enabled = false
+
+			local burstAnchor = Instance.new("Part")
+			burstAnchor.Name = "FireworkBurst"
+			burstAnchor.Size = Vector3.new(1, 1, 1)
+			burstAnchor.Transparency = 1
+			burstAnchor.Anchored = true
+			burstAnchor.CanCollide = false
+			burstAnchor.CanQuery = false
+			burstAnchor.Position = targetPos
+			burstAnchor.Parent = fxFolder
+
+			local flash = Instance.new("PointLight")
+			flash.Color = color
+			flash.Range = 46
+			flash.Brightness = 4.2
+			flash.Parent = burstAnchor
+			TweenService:Create(flash, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Brightness = 0 }):Play()
+
+			local mainBurst = Instance.new("ParticleEmitter")
+			mainBurst.Color = ColorSequence.new(Color3.fromRGB(255, 255, 240), color)
+			mainBurst.LightEmission = 1
+			mainBurst.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.3), NumberSequenceKeypoint.new(0.5, 0.8), NumberSequenceKeypoint.new(1, 0) })
+			mainBurst.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.75, 0.2), NumberSequenceKeypoint.new(1, 1) })
+			mainBurst.Lifetime = NumberRange.new(1.2, 2.1)
+			mainBurst.Speed = NumberRange.new(22, 40)
+			mainBurst.Drag = 2.6
+			mainBurst.Acceleration = Vector3.new(0, -14, 0)
+			mainBurst.SpreadAngle = Vector2.new(180, 180)
+			mainBurst.Rate = 0
+			mainBurst.Parent = burstAnchor
+			mainBurst:Emit(70)
+
+			local glitter = Instance.new("ParticleEmitter")
+			glitter.Color = ColorSequence.new(Color3.fromRGB(255, 236, 130), color)
+			glitter.LightEmission = 1
+			glitter.Size = NumberSequence.new(0.55, 0.1)
+			glitter.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
+			glitter.Lifetime = NumberRange.new(1.5, 2.5)
+			glitter.Speed = NumberRange.new(8, 22)
+			glitter.Drag = 1.8
+			glitter.Acceleration = Vector3.new(0, -18, 0)
+			glitter.SpreadAngle = Vector2.new(180, 180)
+			glitter.Rate = 0
+			glitter.Parent = burstAnchor
+			glitter:Emit(45)
+
+			-- Expanding glowing shockwave halo
+			local halo = Instance.new("Part")
+			halo.Name = "FireworkHalo"
+			halo.Shape = Enum.PartType.Cylinder
+			halo.Size = Vector3.new(0.3, 2.0, 2.0)
+			halo.Color = color
+			halo.Material = Enum.Material.Neon
+			halo.Transparency = 0.25
+			halo.Anchored = true
+			halo.CanCollide = false
+			halo.CanQuery = false
+			halo.CFrame = CFrame.new(targetPos) * CFrame.Angles(0, 0, math.rad(90))
+			halo.Parent = fxFolder
+			TweenService:Create(halo, TweenInfo.new(0.65, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = Vector3.new(0.15, 22, 22),
+				Transparency = 1,
+			}):Play()
+
+			Debris:AddItem(rocket, 1.0)
+			Debris:AddItem(burstAnchor, 3.6)
+			Debris:AddItem(halo, 0.75)
+		end)
+	end
+
+	task.spawn(function()
+		for w = 1, totalWaves do
+			local launchPoints = {}
+			if useArenaPads then
+				for _, pad in ipairs(ArenaFireworkPads) do
+					if pad and pad.Parent then
+						table.insert(launchPoints, pad.Position)
+					end
+				end
+			end
+			if #launchPoints == 0 then
+				for k = 1, 4 do
+					local ang = math.rad((k - 1) * 90 + w * 22)
+					table.insert(launchPoints, originCenter + Vector3.new(math.cos(ang) * 11, 0, math.sin(ang) * 11))
+				end
+			end
+
+			for idx, lPos in ipairs(launchPoints) do
+				if (w + idx) % 2 == 0 or w == totalWaves then
+					local col = palette[((w + idx - 1) % #palette) + 1]
+					local burstH = 26 + ((w * 3 + idx * 5) % 16)
+					task.delay((idx - 1) * 0.08, function()
+						spawnSingleRocket(lPos, burstH, col, w + idx)
+					end)
+				end
+			end
+
+			if w < totalWaves then
+				task.wait(0.65)
+			end
+		end
+	end)
 end
 
 local function StartVehicleAndDayNightLoops()
@@ -2076,7 +3792,7 @@ local function StartVehicleAndDayNightLoops()
 						entry.SteerYaw -= steer * 2.15 * dt * turnDir
 					end
 					local lookDir = Vector3.new(-math.sin(entry.SteerYaw), 0, -math.cos(entry.SteerYaw))
-					local targetSpeed = throttle * 46
+					local targetSpeed = throttle * 52
 					local curVel = chassis.AssemblyLinearVelocity
 					local horizVel = Vector3.new(curVel.X, 0, curVel.Z):Lerp(lookDir * targetSpeed, math.clamp(dt * 8, 0, 1))
 
@@ -2133,8 +3849,68 @@ local function StartVehicleAndDayNightLoops()
 	end)
 end
 
+local function RegisterVillageProtectedZones()
+	-- Canal corridor & Village Gate
+	for x = -240, 240, 24 do
+		local zCanal = (math.abs(x) > 100) and 118 or 106
+		RegisterProtectedZone(Vector3.new(x, 0, zCanal), 15)
+	end
+	RegisterProtectedZone(Vector3.new(0, 0, 184), 14)
+
+	-- Rice Paddies & Lotus Ponds
+	RegisterProtectedZone(Vector3.new(-112, 0, 152), 34)
+	RegisterProtectedZone(Vector3.new(112, 0, 152), 34)
+	RegisterProtectedZone(Vector3.new(-56, 0, 154), 15)
+	RegisterProtectedZone(Vector3.new(56, 0, 154), 15)
+
+	-- West Festival Fairground & Lucky Wheel
+	RegisterProtectedZone(Vector3.new(-74, 0, 76), 25)
+	RegisterProtectedZone(Vector3.new(-76, 0, 78), 16)
+
+	-- Trophy Leaderboard, Vending Machines, Car Spawner Pads & Salas
+	RegisterProtectedZone(Vector3.new(34, 0, 44), 10)
+	RegisterProtectedZone(Vector3.new(-19, 0, 52), 7)
+	RegisterProtectedZone(Vector3.new(12, 0, -104), 7)
+	RegisterProtectedZone(Vector3.new(26, 0, 68), 13)
+	RegisterProtectedZone(Vector3.new(-16, 0, -102), 13)
+	RegisterProtectedZone(Vector3.new(-32, 0, -64), 10)
+	RegisterProtectedZone(Vector3.new(32, 0, -68), 10)
+
+	-- West Stilt Houses
+	for _, hPos in ipairs({
+		Vector3.new(-136, 0, 34), Vector3.new(-158, 0, -10),
+		Vector3.new(-118, 0, 68), Vector3.new(-150, 0, -56), Vector3.new(-122, 0, -88),
+	}) do
+		RegisterProtectedZone(hPos, 16)
+	end
+
+	-- East Market Buildings
+	for _, mPos in ipairs({
+		Vector3.new(134, 0, 34), Vector3.new(156, 0, -8),
+		Vector3.new(86, 0, 74), Vector3.new(148, 0, -54),
+	}) do
+		RegisterProtectedZone(mPos, 15)
+	end
+end
+
+local function Safe(label: string, fn: (...any) -> ...any, ...: any)
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		warn("[WorldBuilder] ขั้นตอน '" .. label .. "' พลาด: " .. tostring(err))
+	end
+	return ok
+end
+
 function WorldBuilder.Initialize(callbacks)
-	ConfigureAtmosphereAndEffects()
+	Safe("Atmosphere", ConfigureAtmosphereAndEffects)
+	Safe("ScanCustomModels", ScanCustomModels)
+	ResetSpatialRegistries()
+	Safe("ProtectedZones", RegisterVillageProtectedZones)
+	local counts = {}
+	for k, v in pairs(CustomAssets) do
+		table.insert(counts, k .. "=" .. #v)
+	end
+	print("[WorldBuilder] CustomModels พบ: " .. table.concat(counts, ", "))
 
 	local oldLobby = Workspace:FindFirstChild("LobbyDecor")
 	if oldLobby then
@@ -2150,11 +3926,12 @@ function WorldBuilder.Initialize(callbacks)
 	end
 	worldFolder:ClearAllChildren()
 
-	BuildCurvedRoadNetwork(worldFolder)
-	BuildThaiFightingPavilion(worldFolder)
-	BuildCurvedCanalBridgeAndCountryside(worldFolder)
+	Safe("Roads", BuildCurvedRoadNetwork, worldFolder)
+	Safe("Pavilion", BuildThaiFightingPavilion, worldFolder)
+	Safe("Canal", BuildCurvedCanalBridgeAndCountryside, worldFolder)
 
-	-- Fairground Lucky Wheel along the West winding road (108 studs away from the Arena!)
+	-- Fairground Lucky Wheel & Expanded Minigame Arcade Plaza along the West winding road
+	Safe("ArcadePlaza", BuildFestivalArcadePlaza, worldFolder, callbacks)
 	BuildLuckyWheelBooth(
 		worldFolder,
 		FaceFrontToward(Vector3.new(-76, 0, 78), Vector3.new(-62, 0, 58)),
@@ -2171,7 +3948,7 @@ function WorldBuilder.Initialize(callbacks)
 		FaceFrontToward(Vector3.new(34, 0, 44), Vector3.new(8, 0, 52))
 	)
 
-	-- Twin Scenic Lotus Ponds south of the curving canal
+	-- Twin Scenic Lotus Ponds south of the curving canal (ringed with lush boulders, flowers & Sakura trees!)
 	local function openPondCatch(triggerPlayer)
 		if callbacks and callbacks.OnOpenShop then
 			callbacks.OnOpenShop(triggerPlayer, "Minigame_NetCatch")
@@ -2179,6 +3956,19 @@ function WorldBuilder.Initialize(callbacks)
 	end
 	BuildLotusPond(worldFolder, Vector3.new(-56, 0, 154), 1, openPondCatch)
 	BuildLotusPond(worldFolder, Vector3.new(56, 0, 154), 2, openPondCatch)
+	for pIdx, pCenter in ipairs({ Vector3.new(-56, 0, 154), Vector3.new(56, 0, 154) }) do
+		for k = 1, 6 do
+			local ang = math.rad((k - 1) * 60 + 25)
+			local rimPos = pCenter + Vector3.new(math.cos(ang) * 12.2, 0, math.sin(ang) * 12.2)
+			if k % 2 == 0 then
+				BuildRockFormation(worldFolder, rimPos, 1400 + pIdx * 10 + k, 1.05)
+				BuildFoliagePlant(worldFolder, rimPos + Vector3.new(1.5, 0, 1.2), 1450 + pIdx * 10 + k, 1.1)
+			else
+				BuildFlowerBush(worldFolder, rimPos, Color3.fromRGB(255, 148, 192), 1.05, 1480 + pIdx * 10 + k)
+			end
+		end
+		BuildSakuraTree(worldFolder, pCenter + Vector3.new((pIdx == 1) and -14 or 14, 0, 10), 1500 + pIdx)
+	end
 
 	-- West Winding Stilt-House Hamlet (all facing the curved village road!)
 	BuildThaiHouse(
@@ -2196,6 +3986,16 @@ function WorldBuilder.Initialize(callbacks)
 	BuildThaiHouse(worldFolder, FaceFrontToward(Vector3.new(-118, 0, 68), Vector3.new(-96, 0, 56)), "VillageHouse_3", Color3.fromRGB(154, 50, 46))
 	BuildThaiHouse(worldFolder, FaceFrontToward(Vector3.new(-150, 0, -56), Vector3.new(-126, 0, -52)), "VillageHouse_4", Color3.fromRGB(138, 74, 44))
 	BuildThaiHouse(worldFolder, FaceFrontToward(Vector3.new(-122, 0, -88), Vector3.new(-102, 0, -80)), "VillageHouse_5", Color3.fromRGB(160, 46, 46))
+
+	-- Yard gardens around the West Hamlet stilt houses
+	for hIdx, hGarden in ipairs({
+		Vector3.new(-148, 0, 46), Vector3.new(-170, 0, 2),
+		Vector3.new(-132, 0, 78), Vector3.new(-162, 0, -68), Vector3.new(-136, 0, -98),
+	}) do
+		BuildSakuraTree(worldFolder, hGarden, 1600 + hIdx)
+		BuildFlowerBush(worldFolder, hGarden + Vector3.new(3.6, 0, 2.2), Color3.fromRGB(255, 198, 78), 1.05, 1620 + hIdx)
+		BuildRockFormation(worldFolder, hGarden + Vector3.new(-3.2, 0, -2.0), 1640 + hIdx, 0.95)
+	end
 
 	-- East Winding Market Street (all facing the curved market road!)
 	BuildMarketBuilding(
@@ -2263,7 +4063,17 @@ function WorldBuilder.Initialize(callbacks)
 		false
 	)
 
-	BuildVillageForestAndPerimeter(worldFolder)
+	-- Market street planters, Sakura trees & decorative rocks
+	for mIdx, mGarden in ipairs({
+		Vector3.new(146, 0, 44), Vector3.new(168, 0, 6),
+		Vector3.new(96, 0, 86), Vector3.new(158, 0, -66),
+	}) do
+		BuildSakuraTree(worldFolder, mGarden, 1700 + mIdx)
+		BuildFlowerBush(worldFolder, mGarden + Vector3.new(-3.2, 0, 2.4), Color3.fromRGB(255, 142, 186), 1.05, 1720 + mIdx)
+		BuildRockFormation(worldFolder, mGarden + Vector3.new(3.0, 0, -2.0), 1740 + mIdx, 0.95)
+	end
+
+	Safe("Forest", BuildVillageForestAndPerimeter, worldFolder)
 
 	-- Automated Betta Food & Vitamin Vending Machines (Spawn Promenade & Northern Farm Crossroads)
 	local openFoodTab = function(plr)
@@ -2281,10 +4091,26 @@ function WorldBuilder.Initialize(callbacks)
 	BuildVendingMachine(worldFolder, FaceFrontToward(Vector3.new(12, 0, -104), Vector3.new(0, 0, -110)), 2, openFoodTab, quickBuyBloodworm)
 
 	-- Sport Cruiser Spawner Pads (South Spawn Promenade & Northern Farm Crossroads)
-	BuildSportCarSpawnerPad(worldFolder, FaceFrontToward(Vector3.new(26, 0, 68), Vector3.new(12, 0, 62)), 1, Color3.fromRGB(238, 58, 68))
-	BuildSportCarSpawnerPad(worldFolder, FaceFrontToward(Vector3.new(-16, 0, -102), Vector3.new(-4, 0, -110)), 2, Color3.fromRGB(52, 162, 248))
+	Safe("CarPad1", BuildSportCarSpawnerPad, worldFolder, FaceFrontToward(Vector3.new(26, 0, 68), Vector3.new(12, 0, 62)), 1, Color3.fromRGB(238, 58, 68))
+	Safe("CarPad2", BuildSportCarSpawnerPad, worldFolder, FaceFrontToward(Vector3.new(-16, 0, -102), Vector3.new(-4, 0, -110)), 2, Color3.fromRGB(52, 162, 248))
 
-	StartVehicleAndDayNightLoops()
+	Safe("VehicleLoops", StartVehicleAndDayNightLoops)
+	print("[WorldBuilder] สร้างหมู่บ้านเสร็จ ชิ้นส่วนใน WorldDecor: " .. #worldFolder:GetDescendants())
+
+	-- ดึงโมเดลจริงจากคลัง (ทำเบื้องหลัง) แล้วสร้างหมู่บ้านใหม่ด้วยโมเดลจริงเมื่อโหลดสำเร็จ
+	if not InventoryLoadStarted and ReplicatedStorage:GetAttribute("DisableInventoryLoad") ~= true then
+		InventoryLoadStarted = true
+		task.spawn(function()
+			local n = LoadMissingAssetsFromInventory()
+			print("[WorldBuilder] โหลดโมเดลจากคลังสำเร็จ " .. n .. " ชิ้น")
+			if n > 0 then
+				WorldBuilder.Initialize(callbacks)
+			end
+			if callbacks and callbacks.OnInventoryLoaded then
+				pcall(callbacks.OnInventoryLoaded)
+			end
+		end)
+	end
 end
 
 return WorldBuilder

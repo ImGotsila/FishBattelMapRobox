@@ -65,6 +65,9 @@
       "UIAssets": {
         "$className": "Folder"
       },
+      "CustomModels": {
+        "$className": "Folder"
+      },
       "Shared": {
         "$path": "src/ReplicatedStorage/Shared"
       }
