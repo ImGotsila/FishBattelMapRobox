@@ -123,7 +123,11 @@ function BettaManager.FeedBetta(player: Player, bettaId: string?, foodKey: strin
 	betta.Care.LastUpdated = os.time()
 
 	BettaManager.IncrementQuest(profile, "Feed3", 1)
-	local leveledUp, newLevel = BettaManager.AddExp(betta, food.ExpGain, profile)
+	local feedExp = food.ExpGain
+	if profile.SkillTree and profile.SkillTree.FeedMaster then
+		feedExp = math.round(feedExp * 1.25)
+	end
+	local leveledUp, newLevel = BettaManager.AddExp(betta, feedExp, profile)
 	DataManager.SyncClient(player)
 
 	local sourceTxt = usedStock and string.format("(จากกระเป๋า เหลือ %d)", profile.Items[resolvedKey]) or string.format("(-%d เหรียญ)", food.Price)
@@ -376,23 +380,46 @@ function BettaManager.CleanTank(player: Player, bettaId: string?)
 		return false, "ไม่พบข้อมูลผู้เล่น"
 	end
 
-	local now = os.time()
+	local nowClk = os.clock()
 	local lastClean = CleanCooldowns[player.UserId] or 0
 	local cd = BettaConfig.Constants.CleanTankCooldown or 5
-	if (now - lastClean) < cd then
-		return false, string.format("รออีก %d วินาที ก่อนเปลี่ยนน้ำอีกครั้ง", cd - (now - lastClean))
+	if (nowClk - lastClean) < cd then
+		return false, string.format("รออีก %d วินาที ก่อนเปลี่ยนน้ำอีกครั้ง", math.max(1, math.ceil(cd - (nowClk - lastClean))))
 	end
 
 	local targetId = (typeof(bettaId) == "string" and bettaId ~= "") and bettaId or profile.EquippedBettaId
 	local betta = profile.Bettas[targetId]
+
+	-- Smart kid-friendly fallback: if primary fish is already clean, find the dirtiest fish in the farm!
+	if not betta or ((betta.Care and betta.Care.Cleanliness or 100) >= 95) then
+		local dirtiest = betta
+		local minClean = (betta and betta.Care and betta.Care.Cleanliness) or 101
+		for _, candidate in pairs(profile.Bettas) do
+			local cVal = (candidate.Care and candidate.Care.Cleanliness) or 95
+			if cVal < minClean then
+				minClean = cVal
+				dirtiest = candidate
+			end
+		end
+		betta = dirtiest
+	end
+
 	if not betta then
 		return false, "ไม่พบปลากัดที่เลือก"
 	end
 
-	CleanCooldowns[player.UserId] = now
+	local now = os.time()
+	CleanCooldowns[player.UserId] = nowClk
 	betta.Care.Cleanliness = 100
 	betta.Care.Mood = math.clamp((betta.Care.Mood or 80) + 12, 0, 100)
 	betta.Care.LastUpdated = now
+
+	-- Also lightly refresh other farm tanks so murky tanks clear up nicely
+	for _, other in pairs(profile.Bettas) do
+		if other ~= betta and other.Care then
+			other.Care.Cleanliness = math.clamp((other.Care.Cleanliness or 90) + 25, 0, 100)
+		end
+	end
 
 	local leveledUp, newLevel = BettaManager.AddExp(betta, BettaConfig.Constants.CleanTankRewardExp or 15, profile)
 	DataManager.SyncClient(player)
@@ -411,21 +438,35 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 	end
 
 	local now = os.time()
+	local nowClk = os.clock()
 	local tier = (scoreTier == "Perfect" or scoreTier == "Great") and scoreTier or "Good"
 	local targetId = (typeof(bettaId) == "string" and bettaId ~= "") and bettaId or profile.EquippedBettaId
 	local betta = profile.Bettas[targetId]
 
+	-- If selected fish is busy in Arena or Breeding, pick an available fish so completed minigame rewards are never lost
+	if not betta or DataManager.GetBettaLocation(profile, betta.Id) == "Arena" or DataManager.GetBettaLocation(profile, betta.Id) == "Breeding" then
+		for _, candidate in pairs(profile.Bettas) do
+			local cLoc = DataManager.GetBettaLocation(profile, candidate.Id)
+			if cLoc ~= "Arena" and cLoc ~= "Breeding" then
+				if not betta or DataManager.GetBettaLocation(profile, betta.Id) == "Arena" or DataManager.GetBettaLocation(profile, betta.Id) == "Breeding" or (candidate.Level > betta.Level) then
+					betta = candidate
+				end
+			end
+		end
+	end
+
 	if mode == "NetCatch" or mode == "MemoryPearl" then
 		local lastArcade = ArcadeCooldowns[player.UserId] or 0
 		local acd = BettaConfig.Constants.ArcadeMinigameCooldown or 3
-		if (now - lastArcade) < acd then
-			return false, string.format("รออีก %d วินาที ก่อนรับรางวัลมินิเกมถัดไป", acd - (now - lastArcade))
+		if (nowClk - lastArcade) < acd then
+			return false, string.format("รออีก %d วินาที ก่อนรับรางวัลมินิเกมถัดไป", math.max(1, math.ceil(acd - (nowClk - lastArcade))))
 		end
-		ArcadeCooldowns[player.UserId] = now
+		ArcadeCooldowns[player.UserId] = nowClk
 
+		local pondMult = (profile.SkillTree and profile.SkillTree.PondMaster) and 1.30 or 1.0
 		if mode == "NetCatch" then
-			local coinGain = (tier == "Perfect") and 240 or ((tier == "Great") and 150 or 90)
-			local pointGain = (tier == "Perfect") and 50 or ((tier == "Great") and 30 or 15)
+			local coinGain = math.round(((tier == "Perfect") and 240 or ((tier == "Great") and 150 or 90)) * pondMult)
+			local pointGain = math.round(((tier == "Perfect") and 50 or ((tier == "Great") and 30 or 15)) * pondMult)
 			local expGain = (tier == "Perfect") and 60 or ((tier == "Great") and 40 or 25)
 			profile.Coins += coinGain
 			profile.Points += pointGain
@@ -441,15 +482,15 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 				leveledUp, newLevel = BettaManager.AddExp(betta, expGain, profile)
 			end
 			DataManager.SyncClient(player)
-			local tierThai = (tier == "Perfect") and "ยอดเยี่ยม (Perfect)" or ((tier == "Great") and "ดีมาก (Great)" or "ผ่าน (Good)")
-			local msg = string.format("ช้อนปลากัดทุ่งนา [%s]! +%d เหรียญ, +%d แต้ม, +%d EXP%s", tierThai, coinGain, pointGain, expGain, bonusTxt)
+			local tierThai = (tier == "Perfect") and "ยอดเยี่ยม!" or ((tier == "Great") and "เก่งมาก!" or "สำเร็จ!")
+			local msg = string.format("ช้อนปลากัดทุ่งนา [%s] +%d เหรียญ, +%d แต้ม, +%d EXP%s", tierThai, coinGain, pointGain, expGain, bonusTxt)
 			if leveledUp and betta then
-				msg = msg .. string.format(" | %s อัปเลเวล %d!", betta.Name, newLevel)
+				msg = msg .. string.format(" | %s เลเวลอัป Lv.%d!", betta.Name, newLevel)
 			end
 			return true, msg
 		else
-			local coinGain = (tier == "Perfect") and 260 or ((tier == "Great") and 170 or 100)
-			local pointGain = (tier == "Perfect") and 60 or ((tier == "Great") and 35 or 20)
+			local coinGain = math.round(((tier == "Perfect") and 260 or ((tier == "Great") and 170 or 100)) * pondMult)
+			local pointGain = math.round(((tier == "Perfect") and 60 or ((tier == "Great") and 35 or 20)) * pondMult)
 			local expGain = (tier == "Perfect") and 65 or ((tier == "Great") and 45 or 30)
 			profile.Coins += coinGain
 			profile.Points += pointGain
@@ -475,10 +516,10 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 			end
 			BettaManager.IncrementQuest(profile, "Train2", 1)
 			DataManager.SyncClient(player)
-			local tierThai = (tier == "Perfect") and "ยอดเยี่ยม (Perfect)" or ((tier == "Great") and "ดีมาก (Great)" or "ผ่าน (Good)")
-			local msg = string.format("จับคู่ปลากัดสายพันธุ์ [%s]! +%d เหรียญ, +%d แต้ม, +%d EXP (%s)", tierThai, coinGain, pointGain, expGain, statMsg)
+			local tierThai = (tier == "Perfect") and "ยอดเยี่ยม!" or ((tier == "Great") and "เก่งมาก!" or "สำเร็จ!")
+			local msg = string.format("จับคู่ปลากัดสายพันธุ์ [%s] +%d เหรียญ, +%d แต้ม, +%d EXP (%s)", tierThai, coinGain, pointGain, expGain, statMsg)
 			if leveledUp and betta then
-				msg = msg .. string.format(" | %s อัปเลเวล %d!", betta.Name, newLevel)
+				msg = msg .. string.format(" | %s เลเวลอัป Lv.%d!", betta.Name, newLevel)
 			end
 			return true, msg
 		end
@@ -486,57 +527,55 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 
 	local lastTrain = TrainCooldowns[player.UserId] or 0
 	local cd = BettaConfig.Constants.TrainCooldown or 6
-	if (now - lastTrain) < cd then
-		return false, string.format("ปลากัดกำลังพักเหนื่อย รออีก %d วินาที", cd - (now - lastTrain))
+	if (nowClk - lastTrain) < cd then
+		return false, string.format("ปลากัดกำลังพักเหนื่อย รออีก %d วินาที", math.max(1, math.ceil(cd - (nowClk - lastTrain))))
 	end
 
 	if not betta then
 		return false, "ไม่พบปลากัดที่เลือก"
 	end
 
-	local loc = DataManager.GetBettaLocation(profile, targetId)
+	local loc = DataManager.GetBettaLocation(profile, betta.Id)
 	if loc == "Arena" or loc == "Breeding" then
-		return false, "ไม่สามารถฝึกซ้อมระหว่างปลากำลังแข่งหรือผสมพันธุ์ได้"
-	end
-
-	if (betta.Care.Hunger or 0) < 15 then
-		return false, betta.Name .. " หิวเกินไป! กรุณาให้อาหารก่อนฝึกซ้อม"
+		return false, "ปลากัดทุกตัวกำลังแข่งหรือผสมพันธุ์อยู่ กรุณารอสักครู่"
 	end
 
 	local resolvedMode = (mode == "Current" or mode == "Shield") and mode or "Mirror"
 	local expGain = (tier == "Perfect") and 55 or ((tier == "Great") and 35 or 20)
 	local moodGain = (tier == "Perfect") and 12 or ((tier == "Great") and 9 or 6)
 
-	TrainCooldowns[player.UserId] = now
-	betta.Care.Hunger = math.max(0, (betta.Care.Hunger or 80) - 8)
+	TrainCooldowns[player.UserId] = nowClk
+	local wasHungry = (betta.Care.Hunger or 80) < 20
+	betta.Care.Hunger = math.max(0, (betta.Care.Hunger or 80) - 7)
 	betta.Care.Mood = math.clamp((betta.Care.Mood or 80) + moodGain, 0, 100)
 	betta.Care.LastUpdated = now
 
+	local proExtra = (profile.SkillTree and profile.SkillTree.TrainerPro) and 1 or 0
 	local bonusLabel
 	local modeName
 	if resolvedMode == "Current" then
-		modeName = "ซ้อมว่ายทวนกระแสน้ำ"
-		local spdAdd = (tier == "Perfect") and 3 or ((tier == "Great") and 2 or 1)
+		modeName = "ว่ายทวนกระแสน้ำ"
+		local spdAdd = ((tier == "Perfect") and 3 or ((tier == "Great") and 2 or 1)) + proExtra
 		local hpAdd = (tier == "Perfect") and 12 or ((tier == "Great") and 8 or 4)
 		betta.Stats.SPD = (betta.Stats.SPD or 10) + spdAdd
 		betta.Stats.HP = (betta.Stats.HP or 100) + hpAdd
-		bonusLabel = string.format("SPD +%d, HP +%d", spdAdd, hpAdd)
+		bonusLabel = string.format("เร็ว +%d, เลือด +%d", spdAdd, hpAdd)
 	elseif resolvedMode == "Shield" then
-		modeName = "ซ้อมพ่นฟองเกราะ"
-		local defAdd = (tier == "Perfect") and 3 or ((tier == "Great") and 2 or 1)
+		modeName = "พ่นฟองเกราะ"
+		local defAdd = ((tier == "Perfect") and 3 or ((tier == "Great") and 2 or 1)) + proExtra
 		local hpAdd = (tier == "Perfect") and 14 or ((tier == "Great") and 8 or 4)
 		betta.Stats.DEF = (betta.Stats.DEF or 10) + defAdd
 		betta.Stats.HP = (betta.Stats.HP or 100) + hpAdd
-		bonusLabel = string.format("DEF +%d, HP +%d", defAdd, hpAdd)
+		bonusLabel = string.format("เกราะ +%d, เลือด +%d", defAdd, hpAdd)
 	else
-		modeName = "ซ้อมพองครีบ & พุ่งกัด"
-		local atkAdd = (tier == "Perfect") and 3 or ((tier == "Great") and 2 or 1)
+		modeName = "พองครีบพุ่งกัด"
+		local atkAdd = ((tier == "Perfect") and 3 or ((tier == "Great") and 2 or 1)) + proExtra
 		betta.Stats.ATK = (betta.Stats.ATK or 15) + atkAdd
 		if tier == "Perfect" then
 			betta.Stats.CRIT = math.min(0.65, (betta.Stats.CRIT or 0.1) + 0.01)
-			bonusLabel = "ATK +3, CRIT +1%"
+			bonusLabel = string.format("พลังกัด +%d, คริ +1%%", atkAdd)
 		else
-			bonusLabel = string.format("ATK +%d", atkAdd)
+			bonusLabel = string.format("พลังกัด +%d", atkAdd)
 		end
 	end
 
@@ -544,10 +583,12 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 	local leveledUp, newLevel = BettaManager.AddExp(betta, expGain, profile)
 	DataManager.SyncClient(player)
 
-	local tierThai = (tier == "Perfect") and "ยอดเยี่ยม (Perfect)" or ((tier == "Great") and "ดีมาก (Great)" or "ผ่าน (Good)")
-	local msg = string.format("%s [%s]! %s (%s, +%d EXP)", modeName, tierThai, betta.Name, bonusLabel, expGain)
+	local tierThai = (tier == "Perfect") and "ยอดเยี่ยม!" or ((tier == "Great") and "เก่งมาก!" or "ผ่าน!")
+	local msg = string.format("ฝึก%s [%s] %s (%s, +%d EXP)", modeName, tierThai, betta.Name, bonusLabel, expGain)
 	if leveledUp then
-		msg = msg .. string.format(" | อัปเลเวล %d!", newLevel)
+		msg = msg .. string.format(" | เลเวลอัป Lv.%d!", newLevel)
+	elseif wasHungry then
+		msg = msg .. " (ปลาเริ่มหิวแล้ว อย่าลืมป้อนอาหารนะ!)"
 	end
 	return true, msg
 end
@@ -693,14 +734,15 @@ function BettaManager.CollectBreeding(player: Player)
 		childSpecies = "KoiGalaxy"
 	end
 
+	local hasGrandBreeder = (profile.SkillTree and profile.SkillTree.GrandBreeder == true)
 	local rIndex1 = table.find(BettaConfig.RarityOrder, p1.Rarity or "Common") or 1
 	local rIndex2 = table.find(BettaConfig.RarityOrder, p2.Rarity or "Common") or 1
 	local maxIdx = math.max(rIndex1, rIndex2)
 	local childRarityIdx = math.max(1, math.floor((rIndex1 + rIndex2) / 2))
-	if math.random() < 0.45 then
+	if math.random() < (hasGrandBreeder and 0.68 or 0.45) then
 		childRarityIdx = maxIdx
 	end
-	if math.random() < 0.18 then
+	if math.random() < (hasGrandBreeder and 0.36 or 0.18) then
 		childRarityIdx = math.min(#BettaConfig.RarityOrder, maxIdx + 1)
 	end
 	local childRarity = BettaConfig.RarityOrder[childRarityIdx] or "Common"
@@ -710,12 +752,13 @@ function BettaManager.CollectBreeding(player: Player)
 	local childName = "ลูกผสม-" .. SafeUtf8Sub(p1.Name, 5) .. "x" .. SafeUtf8Sub(p2.Name, 5)
 	local child = DataManager.CreateNewBetta(childSpecies, childName, childColor, 1, childRarity, childPassive)
 
+	local breedStatMult = hasGrandBreeder and 1.10 or 1.0
 	local heaterHp = (profile.FarmUpgrades and profile.FarmUpgrades.HasHeater) and 8 or 0
 	local heaterAtk = (profile.FarmUpgrades and profile.FarmUpgrades.HasHeater) and 2 or 0
-	child.Stats.HP = math.max(child.Stats.HP, math.round((p1.Stats.HP + p2.Stats.HP) * 0.42 + child.Stats.HP * 0.25)) + heaterHp
-	child.Stats.ATK = math.max(child.Stats.ATK, math.round((p1.Stats.ATK + p2.Stats.ATK) * 0.42 + child.Stats.ATK * 0.25)) + heaterAtk
-	child.Stats.DEF = math.max(child.Stats.DEF, math.round((p1.Stats.DEF + p2.Stats.DEF) * 0.42 + child.Stats.DEF * 0.25))
-	child.Stats.SPD = math.max(child.Stats.SPD, math.round((p1.Stats.SPD + p2.Stats.SPD) * 0.45 + child.Stats.SPD * 0.15))
+	child.Stats.HP = math.round((math.max(child.Stats.HP, math.round((p1.Stats.HP + p2.Stats.HP) * 0.42 + child.Stats.HP * 0.25)) + heaterHp) * breedStatMult)
+	child.Stats.ATK = math.round((math.max(child.Stats.ATK, math.round((p1.Stats.ATK + p2.Stats.ATK) * 0.42 + child.Stats.ATK * 0.25)) + heaterAtk) * breedStatMult)
+	child.Stats.DEF = math.round(math.max(child.Stats.DEF, math.round((p1.Stats.DEF + p2.Stats.DEF) * 0.42 + child.Stats.DEF * 0.25)) * breedStatMult)
+	child.Stats.SPD = math.round(math.max(child.Stats.SPD, math.round((p1.Stats.SPD + p2.Stats.SPD) * 0.45 + child.Stats.SPD * 0.15)) * breedStatMult)
 
 	local s1 = (p1.Skills and p1.Skills[math.random(1, #p1.Skills)]) or child.Skills[1]
 	local s2 = (p2.Skills and p2.Skills[math.random(1, #p2.Skills)]) or child.Skills[2]
@@ -1091,6 +1134,111 @@ function BettaManager.SpinLuckyWheel(player: Player)
 		WasFree = wasFree,
 		NextFreeAt = WheelFreeAt[uid] or 0,
 	}
+end
+
+function BettaManager.BuyOrEquipTrail(player: Player, trailKey: string)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "ไม่พบข้อมูลผู้เล่น"
+	end
+	profile.OwnedTrails = profile.OwnedTrails or {}
+
+	if trailKey == "" or trailKey == "None" then
+		profile.EquippedTrail = ""
+		DataManager.SyncClient(player)
+		return true, "ถอดเส้นแสงออร่าเรียบร้อยแล้ว"
+	end
+
+	local trCfg = BettaConfig.Trails and BettaConfig.Trails[trailKey]
+	if not trCfg then
+		return false, "ไม่พบเส้นแสงที่เลือก"
+	end
+
+	if profile.OwnedTrails[trailKey] then
+		if profile.EquippedTrail == trailKey then
+			profile.EquippedTrail = ""
+			DataManager.SyncClient(player)
+			return true, "ถอด " .. trCfg.Name .. " แล้ว"
+		else
+			profile.EquippedTrail = trailKey
+			DataManager.SyncClient(player)
+			return true, string.format("สวมใส่ %s แล้ว! (วิ่งไวขึ้น +%d)", trCfg.Name, trCfg.SpeedBonus or 4)
+		end
+	end
+
+	if profile.Coins < trCfg.Price then
+		return false, string.format("เหรียญไม่พอ! ต้องการ %d เหรียญ", trCfg.Price)
+	end
+
+	profile.Coins -= trCfg.Price
+	profile.OwnedTrails[trailKey] = true
+	profile.EquippedTrail = trailKey
+	DataManager.SyncClient(player)
+	return true, string.format("ปลดล็อกและสวมใส่ %s สำเร็จ! (วิ่งไวขึ้น +%d)", trCfg.Name, trCfg.SpeedBonus or 4)
+end
+
+function BettaManager.UnlockSkillNode(player: Player, nodeKey: string)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "ไม่พบข้อมูลผู้เล่น"
+	end
+
+	local nodeCfg = BettaConfig.SkillTree and BettaConfig.SkillTree[nodeKey]
+	if not nodeCfg then
+		return false, "ไม่พบสกิลที่ต้องการอัปเกรด"
+	end
+
+	profile.SkillTree = profile.SkillTree or {}
+	if profile.SkillTree[nodeKey] then
+		return false, "คุณปลดล็อกพรสวรรค์นี้ไปแล้ว!"
+	end
+
+	if nodeCfg.Requires and not profile.SkillTree[nodeCfg.Requires] then
+		local reqCfg = BettaConfig.SkillTree[nodeCfg.Requires]
+		return false, string.format("ต้องปลดล็อก '%s' ก่อนนะ!", reqCfg and reqCfg.Name or nodeCfg.Requires)
+	end
+
+	if nodeCfg.RequiresAny then
+		local hasAny = false
+		for _, reqKey in ipairs(nodeCfg.RequiresAny) do
+			if profile.SkillTree[reqKey] then
+				hasAny = true
+				break
+			end
+		end
+		if not hasAny then
+			return false, "ต้องปลดล็อกสกิลขั้นก่อนหน้าอย่างน้อย 1 สายก่อนนะ!"
+		end
+	end
+
+	local cost = nodeCfg.CostPoints or 100
+	if (profile.Points or 0) < cost then
+		return false, string.format("แต้มดาวไม่พอ! ต้องการ %d แต้มดาว", cost)
+	end
+
+	profile.Points -= cost
+	profile.SkillTree[nodeKey] = true
+	DataManager.SyncClient(player)
+	return true, string.format("ปลดล็อกพรสวรรค์ [%s] สำเร็จ! (%s)", nodeCfg.Name, nodeCfg.ShortDesc)
+end
+
+function BettaManager.ClaimMayorGift(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "ไม่พบข้อมูลผู้เล่น"
+	end
+	local now = os.time()
+	local rem = 60 - (now - (profile.LastMayorGiftAt or 0))
+	if rem > 0 then
+		return false, string.format("ผู้ใหญ่บ้านกำลังจัดของขวัญชุดใหม่ รออีก %d วินาทีนะหลาน!", rem)
+	end
+	profile.LastMayorGiftAt = now
+	profile.Coins += 350
+	profile.Points += 30
+	profile.Items = profile.Items or {}
+	profile.Items.Bloodworm = (profile.Items.Bloodworm or 0) + 2
+	DataManager.SyncClient(player)
+	return true, "รับขวัญถุงจากผู้ใหญ่บ้าน! +350 เหรียญ, +30 แต้มดาว และไรแดงสด x2!"
 end
 
 function BettaManager.CleanupPlayer(player: Player)

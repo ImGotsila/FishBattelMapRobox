@@ -1,9 +1,11 @@
 -- StarterPlayerScripts/ClientController (LocalScript)
--- Connects UI callbacks, Ringside Stadium Camera, match rules (Rounds, Timer, ArenaTheme), hotkeys ([F]/[J]/[B]/[M]/[C]), and 28 RemoteEvents.
+-- Connects UI callbacks, Ringside Stadium Camera, Single-Focus Tank Billboard filter (zero overlapping fish labels!),
+-- match rules (Rounds, Timer, ArenaTheme), hotkeys ([F]/[J]/[B]/[M]/[C]/[1]/[2]), and 28 RemoteEvents.
 
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
@@ -14,13 +16,70 @@ pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
 	LocalPlayer.CameraMode = Enum.CameraMode.Classic
 	LocalPlayer.CameraMinZoomDistance = 5
-	LocalPlayer.CameraMaxZoomDistance = 52
+	LocalPlayer.CameraMaxZoomDistance = 58
 	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	UserInputService.MouseIconEnabled = true
 end)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
+local BettaConfig = require(SharedFolder:WaitForChild("BettaConfig"))
 local BettaUI = require(script.Parent:WaitForChild("BettaUI"))
+
+local ActiveEmoteTrack: AnimationTrack? = nil
+local EmoteMoveConn = nil
+
+local function StopActiveEmote()
+	if EmoteMoveConn then
+		EmoteMoveConn:Disconnect()
+		EmoteMoveConn = nil
+	end
+	if ActiveEmoteTrack then
+		pcall(function()
+			ActiveEmoteTrack:Stop(0.2)
+			ActiveEmoteTrack:Destroy()
+		end)
+		ActiveEmoteTrack = nil
+	end
+end
+
+local function PlayCharacterEmote(emoteDef)
+	StopActiveEmote()
+	if not emoteDef then
+		return
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then
+		return
+	end
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = hum
+	end
+
+	local animId = (hum.RigType == Enum.HumanoidRigType.R6) and emoteDef.R6 or emoteDef.R15
+	if not animId then
+		return
+	end
+
+	local ok, track = pcall(function()
+		local anim = Instance.new("Animation")
+		anim.AnimationId = animId
+		return animator:LoadAnimation(anim)
+	end)
+	if ok and track then
+		ActiveEmoteTrack = track
+		track.Priority = Enum.AnimationPriority.Action
+		track:Play(0.15)
+		EmoteMoveConn = hum.Running:Connect(function(speed)
+			if speed > 1.5 then
+				StopActiveEmote()
+			end
+		end)
+	end
+end
 
 local CurrentProfile = nil
 local InMatch = false
@@ -51,6 +110,78 @@ local function SetStadiumCamera(enabled: boolean)
 	end
 	BettaUI.SetCameraButtonState(UsingStadiumCam)
 end
+
+-- Single-Focus Tank Billboard Filter:
+-- Ensures at most ONE floating fish detail card (the single nearest occupied jar within 10.5 studs) is ever visible!
+local CachedTankBillboards = {}
+local TanksFolder = Workspace:WaitForChild("Tanks", 10)
+
+local function RebuildBillboardCache()
+	table.clear(CachedTankBillboards)
+	if not TanksFolder then
+		return
+	end
+	for _, desc in ipairs(TanksFolder:GetDescendants()) do
+		if desc:IsA("BillboardGui") and desc.Name == "TankStatus" then
+			table.insert(CachedTankBillboards, desc)
+		end
+	end
+end
+
+if TanksFolder then
+	RebuildBillboardCache()
+	TanksFolder.DescendantAdded:Connect(function(inst)
+		if inst:IsA("BillboardGui") and inst.Name == "TankStatus" then
+			table.insert(CachedTankBillboards, inst)
+		end
+	end)
+	TanksFolder.DescendantRemoving:Connect(function(inst)
+		if inst:IsA("BillboardGui") and inst.Name == "TankStatus" then
+			local idx = table.find(CachedTankBillboards, inst)
+			if idx then
+				table.remove(CachedTankBillboards, idx)
+			end
+		end
+	end)
+end
+
+local focusCheckAcc = 0
+RunService.Heartbeat:Connect(function(dt)
+	focusCheckAcc += dt
+	if focusCheckAcc < 0.12 then
+		return
+	end
+	focusCheckAcc = 0
+
+	local hideAll = InMatch or UsingStadiumCam or BettaUI.IsAnyMenuOpen()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local refPos = root and root.Position or nil
+
+	local bestBB = nil
+	local bestDist = 10.8
+
+	if not hideAll and refPos then
+		for _, bb in ipairs(CachedTankBillboards) do
+			if bb and bb.Parent and bb.Parent:IsA("BasePart") and bb:GetAttribute("HasFish") == true then
+				local d = (bb.Parent.Position - refPos).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestBB = bb
+				end
+			end
+		end
+	end
+
+	for _, bb in ipairs(CachedTankBillboards) do
+		if bb and bb.Parent then
+			local shouldShow = (bb == bestBB)
+			if bb.Enabled ~= shouldShow then
+				bb.Enabled = shouldShow
+			end
+		end
+	end
+end)
 
 BettaUI.Init({
 	OnFeed = function(foodKey: string, bettaId: string?)
@@ -159,6 +290,29 @@ BettaUI.Init({
 	OnSpinLuckyWheel = function()
 		Remotes.SpinLuckyWheel:FireServer()
 	end,
+	OnEquipTrail = function(trailKey: string)
+		Remotes.EquipTrail:FireServer(trailKey)
+	end,
+	OnUnlockSkillNode = function(nodeKey: string)
+		Remotes.UnlockSkillNode:FireServer(nodeKey)
+	end,
+	OnSpawnVehicle = function()
+		StopActiveEmote()
+		Remotes.SpawnVehicle:FireServer()
+	end,
+	OnPlayEmote = function(emoteKey: string?)
+		if not emoteKey or emoteKey == "Stop" then
+			StopActiveEmote()
+			return
+		end
+		for _, em in ipairs(BettaConfig.Emotes or {}) do
+			if em.Key == emoteKey then
+				PlayCharacterEmote(em)
+				BettaUI.ShowToast("แสดงท่าทาง: " .. em.Name, false)
+				break
+			end
+		end
+	end,
 	OnMenuStateChanged = function(isOpen: boolean)
 		MenuCameraFrozen = isOpen
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
@@ -229,7 +383,6 @@ Remotes.CombatEvent.OnClientEvent:Connect(function(eventType: string, data)
 		BettaUI.SetQueueState(false)
 		SetStadiumCamera(true)
 		BettaUI.OnMatchStart(data)
-		print("[สังเวียน] เริ่มการต่อสู้:", data.You.Betta.Name, "VS", data.Enemy.Betta.Name)
 	elseif eventType == "StateUpdate" then
 		BettaUI.OnStateUpdate(data)
 	elseif eventType == "SkillUsed" then
@@ -264,12 +417,13 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 
 	local equippedId = CurrentProfile.EquippedBettaId
-	local equipped = CurrentProfile.Bettas and CurrentProfile.Bettas[equippedId]
 
 	if input.KeyCode == Enum.KeyCode.F then
 		Remotes.FeedBetta:FireServer(equippedId, "Pellet")
 	elseif input.KeyCode == Enum.KeyCode.J then
-		if CurrentProfile.CarriedBettaId then
+		if CurrentProfile.ArenaBettaId then
+			Remotes.ScoopBetta:FireServer(equippedId)
+		elseif CurrentProfile.CarriedBettaId then
 			Remotes.ReturnBetta:FireServer()
 		else
 			Remotes.ScoopBetta:FireServer(equippedId)
@@ -280,16 +434,15 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		Remotes.RequestDuel:FireServer("Bot", MatchConfig)
 	elseif input.KeyCode == Enum.KeyCode.C then
 		SetStadiumCamera(not UsingStadiumCam)
-	elseif input.KeyCode == Enum.KeyCode.One and InMatch and equipped then
-		local skill1 = equipped.Skills[1]
-		if skill1 then
-			Remotes.UseSkill:FireServer(skill1)
-		end
-	elseif input.KeyCode == Enum.KeyCode.Two and InMatch and equipped then
-		local skill2 = equipped.Skills[2]
-		if skill2 then
-			Remotes.UseSkill:FireServer(skill2)
-		end
+	elseif input.KeyCode == Enum.KeyCode.G and not InMatch then
+		BettaUI.ToggleEmoteMenu()
+	elseif input.KeyCode == Enum.KeyCode.V and not InMatch then
+		StopActiveEmote()
+		Remotes.SpawnVehicle:FireServer()
+	elseif input.KeyCode == Enum.KeyCode.One and InMatch then
+		BettaUI.TriggerCombatSkill(1)
+	elseif input.KeyCode == Enum.KeyCode.Two and InMatch then
+		BettaUI.TriggerCombatSkill(2)
 	end
 end)
 

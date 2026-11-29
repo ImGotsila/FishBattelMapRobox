@@ -13,6 +13,9 @@
       "WorldDecor": {
         "$className": "Folder"
       },
+      "VillageNPCs": {
+        "$className": "Folder"
+      },
       "TestClients": {
         "$className": "Folder"
       }
@@ -50,7 +53,10 @@
         "ClaimQuest": { "$className": "RemoteEvent" },
         "SellOrTradeBetta": { "$className": "RemoteEvent" },
         "SpinLuckyWheel": { "$className": "RemoteEvent" },
-        "UpdateLeaderboard": { "$className": "RemoteEvent" }
+        "UpdateLeaderboard": { "$className": "RemoteEvent" },
+        "EquipTrail": { "$className": "RemoteEvent" },
+        "UnlockSkillNode": { "$className": "RemoteEvent" },
+        "SpawnVehicle": { "$className": "RemoteEvent" }
       },
       "Shared": {
         "$path": "src/ReplicatedStorage/Shared"

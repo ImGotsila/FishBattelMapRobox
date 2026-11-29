@@ -18,6 +18,8 @@ RBXLX_FILES = [
     ROOT / "BettaVillage_v8.rbxlx",
     ROOT / "BettaVillage_v9.rbxlx",
     ROOT / "BettaVillage_v10.rbxlx",
+    ROOT / "BettaVillage_v11.rbxlx",
+    ROOT / "BettaVillage_v12.rbxlx",
 ]
 ROJO_JSON = ROOT / "default.project.json"
 
@@ -27,6 +29,7 @@ EXPECTED_SCRIPTS = {
     "DataManager": SRC / "ServerScriptService/DataManager.luau",
     "BettaManager": SRC / "ServerScriptService/BettaManager.luau",
     "WorldBuilder": SRC / "ServerScriptService/WorldBuilder.luau",
+    "VillageNPCManager": SRC / "ServerScriptService/VillageNPCManager.luau",
     "TankManager": SRC / "ServerScriptService/TankManager.luau",
     "JarToolManager": SRC / "ServerScriptService/JarToolManager.luau",
     "TestClientManager": SRC / "ServerScriptService/TestClientManager.luau",
@@ -67,6 +70,9 @@ EXPECTED_REMOTES = {
     "SellOrTradeBetta",
     "SpinLuckyWheel",
     "UpdateLeaderboard",
+    "EquipTrail",
+    "UnlockSkillNode",
+    "SpawnVehicle",
 }
 
 

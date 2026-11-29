@@ -1,7 +1,8 @@
 -- ServerScriptService/TankManager (ModuleScript)
--- Private Betta Farm Manager: 4 dedicated player farm pavilions, up to 10 individual rearing tanks per farm,
--- separate physical Breeding Tank (ketapang leaf, bubble nest, both parents swimming), Mirror/Current Training Station,
--- farm theme/filter/plant upgrades, and strict physical location conservation.
+-- Private Betta Farm Manager:
+-- 4 spacious village-style player farms positioned along the scenic Northern Crescent (~160 studs away from the Arena),
+-- generous 4.6-stud tank spacing, non-overlapping physical SurfaceGui stand plaques on every tank,
+-- single-focus kid-friendly visual bar BillboardGui ONLY for occupied tanks, plus separate Breeding Tank & Training Station.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -19,11 +20,12 @@ local PlayerProfiles = {}
 local HeartbeatConn = nil
 local Callbacks = {}
 
+-- Positioned along the sweeping Northern Village Crescent (~160 studs from Stadium (0,0,2), 25+ studs apart!)
 local FARM_PLOT_SPECS = {
-	{ Index = 1, Center = Vector3.new(0, 0, -25) },
-	{ Index = 2, Center = Vector3.new(-52, 0, -60) },
-	{ Index = 3, Center = Vector3.new(0, 0, -60) },
-	{ Index = 4, Center = Vector3.new(52, 0, -60) },
+	{ Index = 1, Center = Vector3.new(-92, 0, -135), YawDeg = 16 },
+	{ Index = 2, Center = Vector3.new(-32, 0, -156), YawDeg = 5 },
+	{ Index = 3, Center = Vector3.new(32, 0, -156), YawDeg = -5 },
+	{ Index = 4, Center = Vector3.new(92, 0, -135), YawDeg = -16 },
 }
 
 local MAX_TANKS_PER_FARM = 10
@@ -59,67 +61,196 @@ local function CreatePart(parent: Instance, props)
 	return part
 end
 
-local function AddBillboardLabel(parent: Instance, name: string, offset: Vector3, titleText: string, subtitleText: string, borderColor: Color3)
+-- Compact, kid-friendly floating card (hidden on empty/locked tanks, and client-filtered so ONLY the single nearest tank displays!)
+local function CreateTankFocusBillboard(parent: Instance, slotIndex: number)
 	local billboard = Instance.new("BillboardGui")
-	billboard.Name = name
-	billboard.Size = UDim2.fromScale(4.4, 1.35)
-	billboard.StudsOffset = offset
+	billboard.Name = "TankStatus"
+	billboard.Size = UDim2.fromScale(3.1, 1.25)
+	billboard.StudsOffset = Vector3.new(0, 2.35, 0)
 	billboard.AlwaysOnTop = false
-	billboard.MaxDistance = 22
+	billboard.MaxDistance = 9.5
+	billboard.Enabled = false
+	billboard:SetAttribute("SlotIndex", slotIndex)
+	billboard:SetAttribute("HasFish", false)
 	billboard.Parent = parent
 
 	local bg = Instance.new("Frame")
 	bg.Name = "Container"
 	bg.Size = UDim2.fromScale(1, 1)
-	bg.BackgroundColor3 = Color3.fromRGB(14, 20, 32)
-	bg.BackgroundTransparency = 0.14
+	bg.BackgroundColor3 = Color3.fromRGB(16, 26, 44)
+	bg.BackgroundTransparency = 0.08
 	bg.BorderSizePixel = 0
 	bg.Parent = billboard
 
 	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0.14, 0)
+	corner.CornerRadius = UDim.new(0.16, 0)
 	corner.Parent = bg
 
 	local stroke = Instance.new("UIStroke")
 	stroke.Name = "BorderStroke"
-	stroke.Color = borderColor
-	stroke.Thickness = 2
+	stroke.Color = Color3.fromRGB(80, 185, 250)
+	stroke.Thickness = 2.4
 	stroke.Parent = bg
 
 	local title = Instance.new("TextLabel")
 	title.Name = "TitleLabel"
-	title.Size = UDim2.fromScale(0.94, 0.34)
-	title.Position = UDim2.fromScale(0.03, 0.06)
+	title.Size = UDim2.fromScale(0.92, 0.32)
+	title.Position = UDim2.fromScale(0.04, 0.05)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBold
 	title.TextScaled = true
-	title.TextColor3 = Color3.fromRGB(255, 232, 145)
-	title.Text = titleText
+	title.TextColor3 = Color3.fromRGB(255, 232, 132)
+	title.Text = ""
 	title.Parent = bg
 
 	local sub = Instance.new("TextLabel")
 	sub.Name = "StatsLabel"
-	sub.Size = UDim2.fromScale(0.94, 0.28)
-	sub.Position = UDim2.fromScale(0.03, 0.40)
+	sub.Size = UDim2.fromScale(0.92, 0.24)
+	sub.Position = UDim2.fromScale(0.04, 0.37)
 	sub.BackgroundTransparency = 1
-	sub.Font = Enum.Font.Gotham
+	title.TextTruncate = Enum.TextTruncate.AtEnd
+	sub.Font = Enum.Font.GothamBold
 	sub.TextScaled = true
-	sub.TextColor3 = Color3.fromRGB(175, 222, 255)
-	sub.Text = subtitleText
+	sub.TextColor3 = Color3.fromRGB(190, 234, 255)
+	sub.Text = ""
 	sub.Parent = bg
+
+	-- 3 kid-friendly visual mini progress bars (อิ่ม / อารมณ์ / น้ำใส) so kids don't read dense overlapping text
+	local barsRow = Instance.new("Frame")
+	barsRow.Name = "BarsRow"
+	barsRow.Size = UDim2.fromScale(0.92, 0.30)
+	barsRow.Position = UDim2.fromScale(0.04, 0.65)
+	barsRow.BackgroundTransparency = 1
+	barsRow.Parent = bg
+
+	local function makeMiniBar(name: string, xPos: number, labelTxt: string, fillCol: Color3)
+		local holder = Instance.new("Frame")
+		holder.Name = name .. "Holder"
+		holder.Size = UDim2.fromScale(0.31, 1)
+		holder.Position = UDim2.fromScale(xPos, 0)
+		holder.BackgroundColor3 = Color3.fromRGB(10, 16, 28)
+		holder.BorderSizePixel = 0
+		holder.Parent = barsRow
+		local hc = Instance.new("UICorner")
+		hc.CornerRadius = UDim.new(0.3, 0)
+		hc.Parent = holder
+
+		local fill = Instance.new("Frame")
+		fill.Name = name .. "Fill"
+		fill.Size = UDim2.fromScale(0.9, 1)
+		fill.BackgroundColor3 = fillCol
+		fill.BorderSizePixel = 0
+		fill.Parent = holder
+		local fc = Instance.new("UICorner")
+		fc.CornerRadius = UDim.new(0.3, 0)
+		fc.Parent = fill
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = name .. "Text"
+		lbl.Size = UDim2.fromScale(0.92, 0.86)
+		lbl.Position = UDim2.fromScale(0.04, 0.07)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextScaled = true
+		lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+		lbl.TextStrokeTransparency = 0.45
+		lbl.Text = labelTxt
+		lbl.Parent = holder
+		return fill, lbl
+	end
+
+	local hungerFill, hungerTxt = makeMiniBar("Hunger", 0.00, "อิ่ม", Color3.fromRGB(64, 214, 122))
+	local moodFill, moodTxt = makeMiniBar("Mood", 0.345, "อารมณ์", Color3.fromRGB(248, 172, 58))
+	local cleanFill, cleanTxt = makeMiniBar("Clean", 0.69, "น้ำใส", Color3.fromRGB(68, 188, 248))
 
 	local care = Instance.new("TextLabel")
 	care.Name = "CareLabel"
-	care.Size = UDim2.fromScale(0.94, 0.26)
-	care.Position = UDim2.fromScale(0.03, 0.69)
+	care.Size = UDim2.fromScale(0.92, 0.28)
+	care.Position = UDim2.fromScale(0.04, 0.66)
 	care.BackgroundTransparency = 1
-	care.Font = Enum.Font.GothamMedium
+	care.Font = Enum.Font.GothamBold
 	care.TextScaled = true
-	care.TextColor3 = Color3.fromRGB(145, 240, 175)
+	care.TextColor3 = Color3.fromRGB(255, 224, 138)
+	care.Visible = false
 	care.Text = ""
 	care.Parent = bg
 
-	return billboard
+	return {
+		Billboard = billboard,
+		BorderStroke = stroke,
+		TitleLabel = title,
+		StatsLabel = sub,
+		BarsRow = barsRow,
+		CareLabel = care,
+		HungerFill = hungerFill,
+		HungerTxt = hungerTxt,
+		MoodFill = moodFill,
+		MoodTxt = moodTxt,
+		CleanFill = cleanFill,
+		CleanTxt = cleanTxt,
+	}
+end
+
+-- Physical SurfaceGui plaque mounted flat on the inward-facing wooden tank stand (NEVER overlaps any other tank!)
+local function CreateStandPlaque(parent: Instance, origin: CFrame, slotIndex: number)
+	local pos = (origin * CFrame.new(1.54, 1.48, 0)).Position
+	local lookTarget = (origin * CFrame.new(4.5, 1.48, 0)).Position
+	local plaque = CreatePart(parent, {
+		Name = "StandPlaque",
+		Size = Vector3.new(3.3, 1.25, 0.10),
+		CFrame = CFrame.lookAt(pos, lookTarget),
+		Color = Color3.fromRGB(48, 32, 20),
+		Material = Enum.Material.Wood,
+		CanCollide = false,
+	})
+
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "PlaqueGui"
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 42
+	sg.Parent = plaque
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(18, 28, 46)
+	bg.BorderSizePixel = 0
+	bg.Parent = sg
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.12, 0)
+	corner.Parent = bg
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(80, 170, 240)
+	stroke.Thickness = 4
+	stroke.Parent = bg
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -12, 0.48, 0)
+	title.Position = UDim2.fromScale(0, 0.06) + UDim2.fromOffset(6, 0)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBold
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(255, 232, 138)
+	title.Text = "โหล #" .. tostring(slotIndex)
+	title.Parent = bg
+
+	local sub = Instance.new("TextLabel")
+	sub.Size = UDim2.new(1, -12, 0.38, 0)
+	sub.Position = UDim2.fromScale(0, 0.55) + UDim2.fromOffset(6, 0)
+	sub.BackgroundTransparency = 1
+	sub.Font = Enum.Font.GothamMedium
+	sub.TextScaled = true
+	sub.TextColor3 = Color3.fromRGB(188, 228, 255)
+	sub.Text = "ว่าง"
+	sub.Parent = bg
+
+	return {
+		Stroke = stroke,
+		Title = title,
+		Sub = sub,
+	}
 end
 
 local function CreateSurfaceHeader(parent: Instance, originCF: CFrame, sizeVec: Vector3, titleText: string, subText: string, borderColor: Color3)
@@ -127,7 +258,7 @@ local function CreateSurfaceHeader(parent: Instance, originCF: CFrame, sizeVec: 
 		Name = "FarmSignBoard",
 		Size = sizeVec,
 		CFrame = originCF,
-		Color = Color3.fromRGB(48, 30, 18),
+		Color = Color3.fromRGB(56, 36, 22),
 		Material = Enum.Material.Wood,
 		CanCollide = false,
 	})
@@ -137,14 +268,19 @@ local function CreateSurfaceHeader(parent: Instance, originCF: CFrame, sizeVec: 
 		local sg = Instance.new("SurfaceGui")
 		sg.Face = faceId
 		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-		sg.PixelsPerStud = 36
+		sg.PixelsPerStud = 38
 		sg.Parent = board
 
 		local bg = Instance.new("Frame")
 		bg.Size = UDim2.fromScale(1, 1)
-		bg.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
+		bg.BackgroundColor3 = Color3.fromRGB(18, 26, 42)
 		bg.BorderSizePixel = 0
 		bg.Parent = sg
+
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0.1, 0)
+		c.Parent = bg
+
 		local s = Instance.new("UIStroke")
 		s.Color = borderColor
 		s.Thickness = 4
@@ -166,7 +302,7 @@ local function CreateSurfaceHeader(parent: Instance, originCF: CFrame, sizeVec: 
 		sub.BackgroundTransparency = 1
 		sub.Font = Enum.Font.GothamMedium
 		sub.TextScaled = true
-		sub.TextColor3 = Color3.fromRGB(178, 226, 255)
+		sub.TextColor3 = Color3.fromRGB(190, 232, 255)
 		sub.Text = subText
 		sub.Parent = bg
 
@@ -182,23 +318,23 @@ local function BuildRearingTankSlot(parent: Instance, slotIndex: number, origin:
 
 	local stand = CreatePart(model, {
 		Name = "Stand",
-		Size = Vector3.new(3.0, 2.5, 4.4),
+		Size = Vector3.new(3.0, 2.5, 3.8),
 		CFrame = origin * CFrame.new(0, 1.25, 0),
-		Color = Color3.fromRGB(96, 60, 36),
+		Color = Color3.fromRGB(102, 64, 38),
 		Material = Enum.Material.Wood,
 	})
 	CreatePart(model, {
 		Name = "Trim",
-		Size = Vector3.new(3.15, 0.16, 4.55),
+		Size = Vector3.new(3.15, 0.16, 3.95),
 		CFrame = origin * CFrame.new(0, 2.52, 0),
-		Color = Color3.fromRGB(212, 175, 78),
+		Color = Color3.fromRGB(218, 178, 78),
 		Material = Enum.Material.Metal,
 	})
 	CreatePart(model, {
 		Name = "Gravel",
-		Size = Vector3.new(2.5, 0.18, 3.8),
+		Size = Vector3.new(2.5, 0.18, 3.35),
 		CFrame = origin * CFrame.new(0, 2.7, 0),
-		Color = Color3.fromRGB(194, 178, 138),
+		Color = Color3.fromRGB(198, 182, 142),
 		Material = Enum.Material.Sand,
 		CanCollide = false,
 	})
@@ -206,7 +342,7 @@ local function BuildRearingTankSlot(parent: Instance, slotIndex: number, origin:
 	local filterUnit = CreatePart(model, {
 		Name = "FilterUnit",
 		Size = Vector3.new(0.42, 1.4, 0.42),
-		CFrame = origin * CFrame.new(-0.95, 3.6, -1.55),
+		CFrame = origin * CFrame.new(-0.95, 3.6, -1.35),
 		Color = Color3.fromRGB(48, 56, 72),
 		Material = Enum.Material.Metal,
 		Transparency = 1,
@@ -216,8 +352,8 @@ local function BuildRearingTankSlot(parent: Instance, slotIndex: number, origin:
 	local extraPlant = CreatePart(model, {
 		Name = "ExtraPlant",
 		Size = Vector3.new(0.45, 1.45, 0.45),
-		CFrame = origin * CFrame.new(0.85, 3.5, 1.35) * CFrame.Angles(0, 0, math.rad(-8)),
-		Color = Color3.fromRGB(52, 168, 88),
+		CFrame = origin * CFrame.new(0.85, 3.5, 1.18) * CFrame.Angles(0, 0, math.rad(-8)),
+		Color = Color3.fromRGB(52, 174, 92),
 		Material = Enum.Material.Grass,
 		Transparency = 1,
 		CanCollide = false,
@@ -225,38 +361,38 @@ local function BuildRearingTankSlot(parent: Instance, slotIndex: number, origin:
 
 	local water = CreatePart(model, {
 		Name = "Water",
-		Size = Vector3.new(2.5, 2.5, 3.8),
-		CFrame = origin * CFrame.new(0, 4.05, 0),
-		Color = Color3.fromRGB(85, 185, 240),
+		Size = Vector3.new(2.5, 2.45, 3.35),
+		CFrame = origin * CFrame.new(0, 4.02, 0),
+		Color = Color3.fromRGB(85, 188, 244),
 		Material = Enum.Material.SmoothPlastic,
-		Transparency = 0.90,
+		Transparency = 0.88,
 		CanCollide = false,
 	})
 
 	local bubbles = Instance.new("ParticleEmitter")
 	bubbles.Name = "Bubbles"
 	bubbles.Color = ColorSequence.new(Color3.fromRGB(220, 245, 255))
-	bubbles.Size = NumberSequence.new(0.09)
+	bubbles.Size = NumberSequence.new(0.08)
 	bubbles.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 1) })
-	bubbles.Lifetime = NumberRange.new(0.8, 1.6)
-	bubbles.Rate = 4
-	bubbles.Speed = NumberRange.new(0.6, 1.4)
+	bubbles.Lifetime = NumberRange.new(0.8, 1.5)
+	bubbles.Rate = 3
+	bubbles.Speed = NumberRange.new(0.6, 1.3)
 	bubbles.EmissionDirection = Enum.NormalId.Top
 	bubbles.Parent = water
 
-	local wallH = 2.8
+	local wallH = 2.75
 	local wallY = 2.65 + wallH / 2
 	for _, spec in ipairs({
-		{ Name = "GlassFront", Size = Vector3.new(0.12, wallH, 4.0), Offset = Vector3.new(1.32, wallY, 0) },
-		{ Name = "GlassBack", Size = Vector3.new(0.12, wallH, 4.0), Offset = Vector3.new(-1.32, wallY, 0) },
-		{ Name = "GlassNorth", Size = Vector3.new(2.52, wallH, 0.12), Offset = Vector3.new(0, wallY, -1.94) },
-		{ Name = "GlassSouth", Size = Vector3.new(2.52, wallH, 0.12), Offset = Vector3.new(0, wallY, 1.94) },
+		{ Name = "GlassFront", Size = Vector3.new(0.12, wallH, 3.55), Offset = Vector3.new(1.32, wallY, 0) },
+		{ Name = "GlassBack", Size = Vector3.new(0.12, wallH, 3.55), Offset = Vector3.new(-1.32, wallY, 0) },
+		{ Name = "GlassNorth", Size = Vector3.new(2.52, wallH, 0.12), Offset = Vector3.new(0, wallY, -1.72) },
+		{ Name = "GlassSouth", Size = Vector3.new(2.52, wallH, 0.12), Offset = Vector3.new(0, wallY, 1.72) },
 	}) do
 		CreatePart(model, {
 			Name = spec.Name,
 			Size = spec.Size,
 			CFrame = origin * CFrame.new(spec.Offset),
-			Color = Color3.fromRGB(190, 232, 255),
+			Color = Color3.fromRGB(190, 234, 255),
 			Material = Enum.Material.SmoothPlastic,
 			Transparency = 0.84,
 			Reflectance = 0.12,
@@ -265,45 +401,39 @@ local function BuildRearingTankSlot(parent: Instance, slotIndex: number, origin:
 
 	local ledStrip = CreatePart(model, {
 		Name = "LEDStrip",
-		Size = Vector3.new(0.55, 0.12, 3.6),
-		CFrame = origin * CFrame.new(0, 5.52, 0),
-		Color = Color3.fromRGB(215, 240, 255),
+		Size = Vector3.new(0.50, 0.12, 3.2),
+		CFrame = origin * CFrame.new(0, 5.48, 0),
+		Color = Color3.fromRGB(218, 242, 255),
 		Material = Enum.Material.SmoothPlastic,
 		CanCollide = false,
 	})
 	local ledLight = Instance.new("PointLight")
 	ledLight.Color = Color3.fromRGB(215, 242, 255)
-	ledLight.Range = 7
-	ledLight.Brightness = 0.22
+	ledLight.Range = 6.5
+	ledLight.Brightness = 0.20
 	ledLight.Parent = ledStrip
 
-	local bb = AddBillboardLabel(
-		water,
-		"TankStatus",
-		Vector3.new(0, 2.75, 0),
-		"โหล #" .. tostring(slotIndex) .. " (ว่าง)",
-		"พร้อมเลี้ยงปลากัด",
-		Color3.fromRGB(80, 170, 240)
-	)
+	local plaqueRefs = CreateStandPlaque(model, origin, slotIndex)
+	local focusRefs = CreateTankFocusBillboard(water, slotIndex)
 
 	local feedPrompt = Instance.new("ProximityPrompt")
 	feedPrompt.Name = "FeedPrompt"
 	feedPrompt.ActionText = "ให้อาหารปลากัด"
-	feedPrompt.ObjectText = "โหลฟาร์ม #" .. tostring(slotIndex)
+	feedPrompt.ObjectText = "โหล #" .. tostring(slotIndex)
 	feedPrompt.KeyboardKeyCode = Enum.KeyCode.E
 	feedPrompt.HoldDuration = 0
-	feedPrompt.MaxActivationDistance = 10
+	feedPrompt.MaxActivationDistance = 7.5
 	feedPrompt.Enabled = false
 	feedPrompt.Parent = stand
 
 	local scoopPrompt = Instance.new("ProximityPrompt")
 	scoopPrompt.Name = "ScoopPrompt"
 	scoopPrompt.ActionText = "ตักใส่โหลพกพา"
-	scoopPrompt.ObjectText = "โหลฟาร์ม #" .. tostring(slotIndex)
+	scoopPrompt.ObjectText = "โหล #" .. tostring(slotIndex)
 	scoopPrompt.KeyboardKeyCode = Enum.KeyCode.R
 	scoopPrompt.UIOffset = Vector2.new(0, 68)
 	scoopPrompt.HoldDuration = 0
-	scoopPrompt.MaxActivationDistance = 10
+	scoopPrompt.MaxActivationDistance = 7.5
 	scoopPrompt.Enabled = false
 	scoopPrompt.Parent = stand
 
@@ -318,10 +448,8 @@ local function BuildRearingTankSlot(parent: Instance, slotIndex: number, origin:
 		ExtraPlant = extraPlant,
 		FeedPrompt = feedPrompt,
 		ScoopPrompt = scoopPrompt,
-		BorderStroke = bb:FindFirstChild("BorderStroke", true),
-		TitleLabel = bb:FindFirstChild("TitleLabel", true),
-		StatsLabel = bb:FindFirstChild("StatsLabel", true),
-		CareLabel = bb:FindFirstChild("CareLabel", true),
+		Plaque = plaqueRefs,
+		Focus = focusRefs,
 		BettaId = nil,
 		FishModel = nil,
 		SpeciesKey = nil,
@@ -337,16 +465,16 @@ local function BuildBreedingTank(parent: Instance, origin: CFrame)
 
 	local stand = CreatePart(model, {
 		Name = "BreedStand",
-		Size = Vector3.new(7.4, 2.4, 4.4),
+		Size = Vector3.new(7.6, 2.4, 4.4),
 		CFrame = origin * CFrame.new(0, 1.2, 0),
-		Color = Color3.fromRGB(88, 48, 56),
+		Color = Color3.fromRGB(92, 50, 58),
 		Material = Enum.Material.Wood,
 	})
 	CreatePart(model, {
 		Name = "BreedTrim",
-		Size = Vector3.new(7.6, 0.2, 4.6),
+		Size = Vector3.new(7.8, 0.2, 4.6),
 		CFrame = origin * CFrame.new(0, 2.45, 0),
-		Color = Color3.fromRGB(242, 138, 168),
+		Color = Color3.fromRGB(244, 142, 174),
 		Material = Enum.Material.Metal,
 	})
 	CreatePart(model, {
@@ -360,7 +488,7 @@ local function BuildBreedingTank(parent: Instance, origin: CFrame)
 
 	local water = CreatePart(model, {
 		Name = "BreedWater",
-		Size = Vector3.new(6.8, 2.5, 3.8),
+		Size = Vector3.new(7.0, 2.5, 3.8),
 		CFrame = origin * CFrame.new(0, 3.85, 0),
 		Color = Color3.fromRGB(122, 198, 232),
 		Material = Enum.Material.SmoothPlastic,
@@ -383,10 +511,10 @@ local function BuildBreedingTank(parent: Instance, origin: CFrame)
 	local wallH = 2.8
 	local wallY = 2.55 + wallH / 2
 	for _, spec in ipairs({
-		{ Name = "GlassFront", Size = Vector3.new(7.0, wallH, 0.14), Offset = Vector3.new(0, wallY, 1.97) },
-		{ Name = "GlassBack", Size = Vector3.new(7.0, wallH, 0.14), Offset = Vector3.new(0, wallY, -1.97) },
-		{ Name = "GlassLeft", Size = Vector3.new(0.14, wallH, 3.8), Offset = Vector3.new(-3.43, wallY, 0) },
-		{ Name = "GlassRight", Size = Vector3.new(0.14, wallH, 3.8), Offset = Vector3.new(3.43, wallY, 0) },
+		{ Name = "GlassFront", Size = Vector3.new(7.2, wallH, 0.14), Offset = Vector3.new(0, wallY, 1.97) },
+		{ Name = "GlassBack", Size = Vector3.new(7.2, wallH, 0.14), Offset = Vector3.new(0, wallY, -1.97) },
+		{ Name = "GlassLeft", Size = Vector3.new(0.14, wallH, 3.8), Offset = Vector3.new(-3.53, wallY, 0) },
+		{ Name = "GlassRight", Size = Vector3.new(0.14, wallH, 3.8), Offset = Vector3.new(3.53, wallY, 0) },
 	}) do
 		CreatePart(model, {
 			Name = spec.Name,
@@ -400,20 +528,20 @@ local function BuildBreedingTank(parent: Instance, origin: CFrame)
 
 	local signRefs = CreateSurfaceHeader(
 		model,
-		origin * CFrame.new(0, 6.4, 0),
-		Vector3.new(6.8, 1.8, 0.3),
-		"ตู้เพาะพันธุ์ปลากัด (Breeding Tank)",
-		"กด [E] เพื่อเลือกพ่อพันธุ์-แม่พันธุ์",
+		origin * CFrame.new(0, 6.3, -2.05),
+		Vector3.new(7.0, 1.75, 0.28),
+		"ตู้เพาะพันธุ์ปลากัด",
+		"กด [E] เพื่อจับคู่พ่อพันธุ์-แม่พันธุ์",
 		Color3.fromRGB(242, 138, 178)
 	)
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "BreedPrompt"
 	prompt.ActionText = "เปิดตู้เพาะพันธุ์ปลากัด"
-	prompt.ObjectText = "ตู้เพาะพันธุ์แยกต่างหาก"
+	prompt.ObjectText = "ตู้เพาะพันธุ์"
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 12
+	prompt.MaxActivationDistance = 10
 	prompt.Parent = stand
 
 	model.PrimaryPart = stand
@@ -437,35 +565,36 @@ local function BuildTrainingStation(parent: Instance, origin: CFrame)
 
 	local base = CreatePart(model, {
 		Name = "TrainStand",
-		Size = Vector3.new(4.6, 2.2, 2.8),
+		Size = Vector3.new(5.2, 2.2, 3.0),
 		CFrame = origin * CFrame.new(0, 1.1, 0),
 		Color = Color3.fromRGB(48, 62, 84),
 		Material = Enum.Material.Slate,
 	})
 	CreatePart(model, {
 		Name = "MirrorPlate",
-		Size = Vector3.new(3.8, 1.8, 0.16),
-		CFrame = origin * CFrame.new(0, 3.2, -1.1),
-		Color = Color3.fromRGB(215, 232, 248),
+		Size = Vector3.new(4.2, 1.8, 0.16),
+		CFrame = origin * CFrame.new(0, 3.2, -1.15),
+		Color = Color3.fromRGB(215, 234, 250),
 		Material = Enum.Material.Metal,
-		Reflectance = 0.75,
+		Reflectance = 0.78,
 	})
 	CreatePart(model, {
 		Name = "TrainWater",
-		Size = Vector3.new(3.8, 1.8, 2.0),
+		Size = Vector3.new(4.2, 1.8, 2.1),
 		CFrame = origin * CFrame.new(0, 3.2, 0.1),
 		Color = Color3.fromRGB(78, 178, 235),
 		Material = Enum.Material.SmoothPlastic,
-		Transparency = 0.88,
+		Transparency = 0.86,
 		CanCollide = false,
 	})
 
-	AddBillboardLabel(
-		base,
-		"TrainLabel",
-		Vector3.new(0, 3.8, 0),
+	-- Physical SurfaceGui sign instead of floating BillboardGui so it NEVER overlaps nearby tanks!
+	CreateSurfaceHeader(
+		model,
+		origin * CFrame.new(0, 4.9, -1.25),
+		Vector3.new(5.0, 1.45, 0.24),
 		"แท่นฝึกซ้อมปลากัด",
-		"กด [E] ซ้อมกระจก (+ATK) | [R] ว่ายทวนน้ำ (+SPD)",
+		"[E] ซ้อมกระจก (+ATK) · [R] ว่ายน้ำ (+SPD)",
 		Color3.fromRGB(92, 198, 255)
 	)
 
@@ -475,7 +604,7 @@ local function BuildTrainingStation(parent: Instance, origin: CFrame)
 	mirrorPrompt.ObjectText = "แท่นฝึกซ้อมปลากัด"
 	mirrorPrompt.KeyboardKeyCode = Enum.KeyCode.E
 	mirrorPrompt.HoldDuration = 0
-	mirrorPrompt.MaxActivationDistance = 10
+	mirrorPrompt.MaxActivationDistance = 9
 	mirrorPrompt.Parent = base
 
 	local currentPrompt = Instance.new("ProximityPrompt")
@@ -485,7 +614,7 @@ local function BuildTrainingStation(parent: Instance, origin: CFrame)
 	currentPrompt.KeyboardKeyCode = Enum.KeyCode.R
 	currentPrompt.UIOffset = Vector2.new(0, 68)
 	currentPrompt.HoldDuration = 0
-	currentPrompt.MaxActivationDistance = 10
+	currentPrompt.MaxActivationDistance = 9
 	currentPrompt.Parent = base
 
 	model.PrimaryPart = base
@@ -497,33 +626,34 @@ local function BuildTrainingStation(parent: Instance, origin: CFrame)
 	}
 end
 
-local function BuildPrivateFarmPavilion(parent: Instance, index: number, center: Vector3)
+local function BuildPrivateFarmPavilion(parent: Instance, index: number, center: Vector3, yawDeg: number?)
 	local farm = Instance.new("Model")
 	farm.Name = "PrivateFarm_" .. tostring(index)
-	local origin = CFrame.new(center)
+	local origin = CFrame.new(center) * CFrame.Angles(0, math.rad(yawDeg or 0), 0)
 
+	-- Spacious 38x28 wooden village farm deck
 	local deck = CreatePart(farm, {
 		Name = "FarmDeck",
-		Size = Vector3.new(32, 0.45, 22),
+		Size = Vector3.new(38, 0.45, 28),
 		CFrame = origin * CFrame.new(0, 0.225, 0),
-		Color = Color3.fromRGB(118, 76, 46),
+		Color = Color3.fromRGB(122, 78, 48),
 		Material = Enum.Material.WoodPlanks,
 	})
 	local trim = CreatePart(farm, {
 		Name = "FarmTrim",
-		Size = Vector3.new(32.6, 0.35, 22.6),
+		Size = Vector3.new(38.8, 0.35, 28.8),
 		CFrame = origin * CFrame.new(0, 0.175, 0),
-		Color = Color3.fromRGB(212, 175, 78),
+		Color = Color3.fromRGB(216, 178, 78),
 		Material = Enum.Material.Metal,
 	})
 
-	-- Low perimeter fence leaving a wide South entrance arch at Z = +11
+	-- Low village perimeter railing leaving a wide front entrance arch at Z = +13.7
 	for _, seg in ipairs({
-		{ Size = Vector3.new(0.45, 1.4, 22), Pos = Vector3.new(-15.7, 1.1, 0) },
-		{ Size = Vector3.new(0.45, 1.4, 22), Pos = Vector3.new(15.7, 1.1, 0) },
-		{ Size = Vector3.new(32, 1.4, 0.45), Pos = Vector3.new(0, 1.1, -10.7) },
-		{ Size = Vector3.new(11, 1.4, 0.45), Pos = Vector3.new(-10.5, 1.1, 10.7) },
-		{ Size = Vector3.new(11, 1.4, 0.45), Pos = Vector3.new(10.5, 1.1, 10.7) },
+		{ Size = Vector3.new(0.45, 1.4, 28), Pos = Vector3.new(-18.7, 1.1, 0) },
+		{ Size = Vector3.new(0.45, 1.4, 28), Pos = Vector3.new(18.7, 1.1, 0) },
+		{ Size = Vector3.new(38, 1.4, 0.45), Pos = Vector3.new(0, 1.1, -13.7) },
+		{ Size = Vector3.new(12.5, 1.4, 0.45), Pos = Vector3.new(-12.5, 1.1, 13.7) },
+		{ Size = Vector3.new(12.5, 1.4, 0.45), Pos = Vector3.new(12.5, 1.1, 13.7) },
 	}) do
 		CreatePart(farm, {
 			Name = "FarmFence",
@@ -534,37 +664,58 @@ local function BuildPrivateFarmPavilion(parent: Instance, index: number, center:
 		})
 	end
 
-	-- Entrance arch posts & farm owner banner at Z = +10.7
-	for _, xPost in ipairs({ -4.8, 4.8 }) do
+	-- Thai Roofed Entrance Arch & Farm Sign at Z = +13.7
+	for _, xPost in ipairs({ -5.6, 5.6 }) do
 		CreatePart(farm, {
 			Name = "ArchPost",
-			Size = Vector3.new(0.75, 7.6, 0.75),
-			CFrame = origin * CFrame.new(xPost, 3.8, 10.7),
+			Size = Vector3.new(0.8, 8.2, 0.8),
+			CFrame = origin * CFrame.new(xPost, 4.1, 13.7),
 			Color = Color3.fromRGB(94, 58, 34),
 			Material = Enum.Material.Wood,
 		})
+		local lantern = CreatePart(farm, {
+			Name = "ArchLantern",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(0.85, 0.95, 0.85),
+			CFrame = origin * CFrame.new(xPost, 6.2, 14.4),
+			Color = Color3.fromRGB(255, 218, 138),
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+		})
+		local pl = Instance.new("PointLight")
+		pl.Color = Color3.fromRGB(255, 214, 140)
+		pl.Range = 14
+		pl.Brightness = 0.25
+		pl.Parent = lantern
 	end
+	CreatePart(farm, {
+		Name = "ArchRoof",
+		Size = Vector3.new(13.6, 0.45, 2.2),
+		CFrame = origin * CFrame.new(0, 8.55, 13.7),
+		Color = Color3.fromRGB(158, 46, 42),
+		Material = Enum.Material.Slate,
+	})
 	local ownerSign = CreateSurfaceHeader(
 		farm,
-		origin * CFrame.new(0, 7.2, 10.7),
-		Vector3.new(10.6, 2.2, 0.35),
+		origin * CFrame.new(0, 7.2, 13.7),
+		Vector3.new(11.4, 2.2, 0.35),
 		"ฟาร์มปลากัดส่วนตัว #" .. tostring(index) .. " (ว่าง)",
-		"เปิดให้ผู้เล่นเข้าครอบครองอัตโนมัติ",
+		"พร้อมให้ผู้เล่นเข้าครอบครองอัตโนมัติ",
 		Color3.fromRGB(248, 198, 72)
 	)
 
-	-- 10 individual rearing tanks (5 West wing facing East, 5 East wing facing West)
+	-- 10 spacious individual rearing tanks (4.6 studs apart so zero visual crowding!)
 	local tanks = {}
 	for row = 1, 5 do
-		local zOff = -6.8 + (row - 1) * 3.4
-		local westTank = BuildRearingTankSlot(farm, (row - 1) * 2 + 1, origin * CFrame.new(-10.6, 0.45, zOff))
-		local eastTank = BuildRearingTankSlot(farm, (row - 1) * 2 + 2, origin * CFrame.new(10.6, 0.45, zOff) * CFrame.Angles(0, math.pi, 0))
+		local zOff = -9.2 + (row - 1) * 4.6
+		local westTank = BuildRearingTankSlot(farm, (row - 1) * 2 + 1, origin * CFrame.new(-13.4, 0.45, zOff))
+		local eastTank = BuildRearingTankSlot(farm, (row - 1) * 2 + 2, origin * CFrame.new(13.4, 0.45, zOff) * CFrame.Angles(0, math.pi, 0))
 		table.insert(tanks, westTank)
 		table.insert(tanks, eastTank)
 	end
 
-	local breedingTank = BuildBreedingTank(farm, origin * CFrame.new(0, 0.45, -6.0))
-	local trainingStation = BuildTrainingStation(farm, origin * CFrame.new(0, 0.45, 5.4))
+	local breedingTank = BuildBreedingTank(farm, origin * CFrame.new(0, 0.45, -8.4))
+	local trainingStation = BuildTrainingStation(farm, origin * CFrame.new(0, 0.45, 6.8))
 
 	farm.PrimaryPart = deck
 	farm.Parent = parent
@@ -572,6 +723,7 @@ local function BuildPrivateFarmPavilion(parent: Instance, index: number, center:
 	return {
 		Index = index,
 		Center = center,
+		Origin = origin,
 		Model = farm,
 		Deck = deck,
 		Trim = trim,
@@ -591,7 +743,20 @@ local function GetColorSignature(betta): string
 	return string.format("%d_%d_%d", betta.Color.R or 0, betta.Color.G or 0, betta.Color.B or 0)
 end
 
-local function SetTankVisualEmpty(slot, statusTitle: string, statusSub: string, careText: string?, borderColor: Color3?, bettaId: string?, canFeed: boolean?, canScoop: boolean?, scoopText: string?)
+local function SetTankVisualEmpty(
+	slot,
+	plaqueTitle: string,
+	plaqueSub: string,
+	focusTitle: string?,
+	focusSub: string?,
+	focusHint: string?,
+	borderColor: Color3?,
+	bettaId: string?,
+	canFeed: boolean?,
+	canScoop: boolean?,
+	scoopText: string?,
+	showFocusWhenNear: boolean?
+)
 	slot.BettaId = bettaId
 	slot.SpeciesKey = nil
 	slot.ColorSig = nil
@@ -600,19 +765,24 @@ local function SetTankVisualEmpty(slot, statusTitle: string, statusSub: string, 
 		slot.FishModel = nil
 	end
 	if slot.Water then
-		slot.Water.Color = Color3.fromRGB(85, 185, 240)
+		slot.Water.Color = Color3.fromRGB(85, 188, 244)
 	end
-	if slot.TitleLabel then
-		slot.TitleLabel.Text = statusTitle
+	local col = borderColor or Color3.fromRGB(80, 170, 240)
+	if slot.Plaque then
+		slot.Plaque.Title.Text = plaqueTitle
+		slot.Plaque.Sub.Text = plaqueSub
+		slot.Plaque.Stroke.Color = col
 	end
-	if slot.StatsLabel then
-		slot.StatsLabel.Text = statusSub
-	end
-	if slot.CareLabel then
-		slot.CareLabel.Text = careText or ""
-	end
-	if slot.BorderStroke then
-		slot.BorderStroke.Color = borderColor or Color3.fromRGB(80, 170, 240)
+	if slot.Focus then
+		local hasFocus = (showFocusWhenNear == true)
+		slot.Focus.Billboard:SetAttribute("HasFish", hasFocus)
+		slot.Focus.Billboard.Enabled = false
+		slot.Focus.BorderStroke.Color = col
+		slot.Focus.TitleLabel.Text = focusTitle or plaqueTitle
+		slot.Focus.StatsLabel.Text = focusSub or plaqueSub
+		slot.Focus.BarsRow.Visible = false
+		slot.Focus.CareLabel.Visible = hasFocus
+		slot.Focus.CareLabel.Text = focusHint or ""
 	end
 	if slot.FeedPrompt then
 		slot.FeedPrompt.Enabled = (canFeed == true)
@@ -646,7 +816,7 @@ local function ClearBreedingVisuals(farm)
 		t.Text = "ตู้เพาะพันธุ์ปลากัด (ว่าง)"
 	end
 	for _, s in ipairs(bt.SignRefs.SubLabels) do
-		s.Text = "กด [E] เพื่อเลือกพ่อพันธุ์-แม่พันธุ์"
+		s.Text = "กด [E] เพื่อจับคู่พ่อพันธุ์-แม่พันธุ์"
 	end
 	if bt.Prompt then
 		bt.Prompt.ActionText = "เปิดตู้เพาะพันธุ์ปลากัด"
@@ -663,7 +833,7 @@ local function RefreshFarmDisplay(farm, owner: Player?, profile)
 			s.Text = "รอผู้เล่นเข้าครอบครอง"
 		end
 		for _, slot in ipairs(farm.Tanks) do
-			SetTankVisualEmpty(slot, "โหล #" .. tostring(slot.Index) .. " (ว่าง)", "รอเจ้าของฟาร์ม", "", Color3.fromRGB(80, 140, 200), nil, false, false, nil)
+			SetTankVisualEmpty(slot, "โหล #" .. tostring(slot.Index) .. " (ว่าง)", "รอเจ้าของฟาร์ม", nil, nil, nil, Color3.fromRGB(80, 140, 200), nil, false, false, nil, false)
 			if slot.FilterUnit then slot.FilterUnit.Transparency = 1 end
 			if slot.ExtraPlant then slot.ExtraPlant.Transparency = 1 end
 		end
@@ -717,69 +887,99 @@ local function RefreshFarmDisplay(farm, owner: Player?, profile)
 		end
 
 		if i > activeSlots then
-			SetTankVisualEmpty(slot, "โหล #" .. tostring(i) .. " (ล็อก)", "อัปเกรดฟาร์มเพื่อปลดล็อก", "เปิดในเมนูอัปเกรดฟาร์ม", Color3.fromRGB(92, 98, 114), nil, false, false, nil)
+			-- Locked slot: NO floating billboard clutter! Only neat stand plaque.
+			SetTankVisualEmpty(slot, "โหล #" .. tostring(i) .. " (ล็อก)", "อัปเกรดฟาร์มเพื่อปลดล็อก", nil, nil, nil, Color3.fromRGB(92, 98, 118), nil, false, false, nil, false)
 		else
 			local betta = sortedBettas[i]
 			if not betta then
-				SetTankVisualEmpty(slot, "โหล #" .. tostring(i) .. " (ว่าง)", "ยังไม่มีปลากัดในช่องนี้", "ซื้อหรือเพาะพันธุ์เพิ่มได้", Color3.fromRGB(72, 136, 198), nil, false, false, nil)
+				SetTankVisualEmpty(slot, "โหล #" .. tostring(i) .. " (ว่าง)", "พร้อมใส่ปลากัดตัวใหม่", nil, nil, nil, Color3.fromRGB(72, 136, 198), nil, false, false, nil, false)
 			else
 				local loc = DataManager.GetBettaLocation(profile, betta.Id)
 				if loc == "Jar" then
 					SetTankVisualEmpty(
 						slot,
-						"[อยู่ในโหลพกพา] " .. betta.Name,
-						"Lv." .. tostring(betta.Level) .. "  |  กำลังถืออยู่ในมือ",
-						"กด [R] หรือ [J] เพื่อใส่กลับลงโหล",
+						string.format("#%d %s", i, betta.Name),
+						"อยู่ในโหลพกพา · กด [R] วางคืน",
+						"อยู่ในโหลพกพา: " .. betta.Name,
+						"Lv." .. tostring(betta.Level) .. " · กำลังถืออยู่ในมือ",
+						"กด [R] หรือ [J] เพื่อปล่อยกลับลงโหล",
 						Color3.fromRGB(248, 198, 72),
 						betta.Id,
 						false,
 						true,
-						"ใส่ " .. betta.Name .. " กลับลงโหล"
+						"ปล่อย " .. betta.Name .. " กลับลงโหล",
+						true
 					)
 				elseif loc == "Breeding" then
 					SetTankVisualEmpty(
 						slot,
-						"[อยู่ในตู้เพาะพันธุ์] " .. betta.Name,
-						"Lv." .. tostring(betta.Level) .. "  |  กำลังผสมพันธุ์",
-						"ดูได้ที่ตู้เพาะพันธุ์ด้านหลัง",
+						string.format("#%d %s", i, betta.Name),
+						"กำลังผสมพันธุ์ในตู้แยก",
+						nil,
+						nil,
+						nil,
 						Color3.fromRGB(242, 138, 178),
 						betta.Id,
 						false,
 						false,
-						nil
+						nil,
+						false
 					)
 				elseif loc == "Arena" then
 					SetTankVisualEmpty(
 						slot,
-						"[กำลังประลอง] " .. betta.Name,
-						"Lv." .. tostring(betta.Level) .. "  |  อยู่ในสนามแข่ง",
-						"โหลจะว่างจนกว่าแข่งจบ",
+						string.format("#%d %s", i, betta.Name),
+						"กำลังอยู่ในสนามแข่ง",
+						nil,
+						nil,
+						nil,
 						Color3.fromRGB(238, 86, 94),
 						betta.Id,
 						false,
 						false,
-						nil
+						nil,
+						false
 					)
 				else
 					-- Physically inside Farm Tank!
 					slot.BettaId = betta.Id
 					local isPrimary = (betta.Id == profile.EquippedBettaId)
+					local hunger = math.clamp(math.floor((betta.Care and betta.Care.Hunger) or 90), 0, 100)
+					local mood = math.clamp(math.floor((betta.Care and betta.Care.Mood) or 90), 0, 100)
 					local clean = math.clamp(math.floor((betta.Care and betta.Care.Cleanliness) or 95), 0, 100)
+					local accent = isPrimary and Color3.fromRGB(248, 198, 72) or Color3.fromRGB(78, 188, 248)
+
 					if slot.Water then
-						slot.Water.Color = (clean < 40) and Color3.fromRGB(108, 168, 128) or Color3.fromRGB(85, 185, 240)
+						slot.Water.Color = (clean < 40) and Color3.fromRGB(108, 168, 128) or Color3.fromRGB(85, 188, 244)
 					end
-					if slot.TitleLabel then
-						slot.TitleLabel.Text = (isPrimary and "[ตัวหลัก] " or "") .. betta.Name
+
+					if slot.Plaque then
+						slot.Plaque.Title.Text = string.format("%s#%d %s (Lv.%d)", isPrimary and "★ " or "", i, betta.Name, betta.Level)
+						slot.Plaque.Sub.Text = string.format("เลือด %d · กัด %d · อิ่ม %d%%", betta.Stats.HP, betta.Stats.ATK, hunger)
+						slot.Plaque.Stroke.Color = accent
 					end
-					if slot.StatsLabel then
-						slot.StatsLabel.Text = string.format("Lv.%d  HP:%d  ATK:%d  DEF:%d  SPD:%d", betta.Level, betta.Stats.HP, betta.Stats.ATK, betta.Stats.DEF, betta.Stats.SPD)
+
+					if slot.Focus then
+						slot.Focus.Billboard:SetAttribute("HasFish", true)
+						slot.Focus.BorderStroke.Color = accent
+						slot.Focus.TitleLabel.Text = string.format("%s%s  (Lv.%d)", isPrimary and "★ " or "", betta.Name, betta.Level)
+						slot.Focus.StatsLabel.Text = string.format("เลือด %d · กัด %d · เกราะ %d · เร็ว %d", betta.Stats.HP, betta.Stats.ATK, betta.Stats.DEF, betta.Stats.SPD)
+						slot.Focus.BarsRow.Visible = true
+						slot.Focus.CareLabel.Visible = false
+
+						slot.Focus.HungerFill.Size = UDim2.fromScale(math.max(0.10, hunger / 100), 1)
+						slot.Focus.HungerFill.BackgroundColor3 = (hunger < 35) and Color3.fromRGB(238, 78, 78) or Color3.fromRGB(64, 214, 122)
+						slot.Focus.HungerTxt.Text = string.format("อิ่ม %d%%", hunger)
+
+						slot.Focus.MoodFill.Size = UDim2.fromScale(math.max(0.10, mood / 100), 1)
+						slot.Focus.MoodFill.BackgroundColor3 = (mood < 35) and Color3.fromRGB(238, 78, 78) or Color3.fromRGB(248, 172, 58)
+						slot.Focus.MoodTxt.Text = string.format("คึก %d%%", mood)
+
+						slot.Focus.CleanFill.Size = UDim2.fromScale(math.max(0.10, clean / 100), 1)
+						slot.Focus.CleanFill.BackgroundColor3 = (clean < 40) and Color3.fromRGB(168, 188, 86) or Color3.fromRGB(68, 188, 248)
+						slot.Focus.CleanTxt.Text = string.format("น้ำ %d%%", clean)
 					end
-					if slot.CareLabel then
-						slot.CareLabel.Text = string.format("อิ่ม %d%% | คึก %d%% | น้ำใส %d%%", math.floor(betta.Care.Hunger or 90), math.floor(betta.Care.Mood or 90), clean)
-					end
-					if slot.BorderStroke then
-						slot.BorderStroke.Color = isPrimary and Color3.fromRGB(248, 198, 72) or Color3.fromRGB(78, 188, 248)
-					end
+
 					if slot.FeedPrompt then
 						slot.FeedPrompt.Enabled = true
 						slot.FeedPrompt.ObjectText = betta.Name
@@ -895,7 +1095,7 @@ function TankManager.Initialize(callbacksOrFn)
 	table.clear(FarmsList)
 
 	for _, spec in ipairs(FARM_PLOT_SPECS) do
-		local farm = BuildPrivateFarmPavilion(tanksFolder, spec.Index, spec.Center)
+		local farm = BuildPrivateFarmPavilion(tanksFolder, spec.Index, spec.Center, spec.YawDeg)
 
 		for _, slot in ipairs(farm.Tanks) do
 			if slot.FeedPrompt then
@@ -975,20 +1175,18 @@ function TankManager.Initialize(callbacksOrFn)
 		end
 
 		for _, farm in ipairs(FarmsList) do
-			-- Animate fishes inside Private Farm Tanks
 			for _, slot in ipairs(farm.Tanks) do
 				if slot.FishModel and slot.FishModel.PrimaryPart and slot.Water then
 					slot.SwimPhase += dt * 1.2
 					local p = slot.SwimPhase
 					local wCF = slot.Water.CFrame
-					local localPos = Vector3.new(math.sin(p * 1.4) * 0.55, math.sin(p * 1.7) * 0.35, math.sin(p) * 1.15)
+					local localPos = Vector3.new(math.sin(p * 1.4) * 0.48, math.sin(p * 1.7) * 0.32, math.sin(p) * 0.96)
 					local pN = p + 0.08
-					local nextPos = Vector3.new(math.sin(pN * 1.4) * 0.55, math.sin(pN * 1.7) * 0.35, math.sin(pN) * 1.15)
+					local nextPos = Vector3.new(math.sin(pN * 1.4) * 0.48, math.sin(pN * 1.7) * 0.32, math.sin(pN) * 0.96)
 					slot.FishModel:PivotTo(CFrame.lookAt(wCF:PointToWorldSpace(localPos), wCF:PointToWorldSpace(nextPos)))
 				end
 			end
 
-			-- Animate parents inside Physical Breeding Tank
 			local bt = farm.BreedingTank
 			if bt and bt.Water then
 				farm.SwimPhase += dt * 1.05
@@ -1006,7 +1204,6 @@ function TankManager.Initialize(callbacksOrFn)
 				end
 			end
 
-			-- Live countdown text tick on Breeding Tank signboard
 			if updateBreedCountdown and farm.Owner then
 				local profile = PlayerProfiles[farm.Owner.UserId]
 				if profile and profile.Breeding and profile.Breeding.Status == "Breeding" then
@@ -1054,10 +1251,12 @@ end
 
 function TankManager.GetPlayerFarmWarpCFrame(player: Player): CFrame
 	local farm = PlayerFarmMap[player.UserId]
-	if farm then
-		return CFrame.new(farm.Center + Vector3.new(0, 3.5, 11.5))
+	if farm and farm.Origin then
+		local standPos = (farm.Origin * CFrame.new(0, 3.5, 16.5)).Position
+		local lookTarget = (farm.Origin * CFrame.new(0, 3.5, 0)).Position
+		return CFrame.lookAt(standPos, lookTarget)
 	end
-	return CFrame.new(0, 3.5, -13.5)
+	return CFrame.lookAt(Vector3.new(0, 3.5, -108), Vector3.new(0, 3.5, -135))
 end
 
 function TankManager.SpawnFoodEffect(player: Player, foodKey: string, targetBettaId: string?)
@@ -1094,7 +1293,7 @@ function TankManager.SpawnFoodEffect(player: Player, foodKey: string, targetBett
 		pellet.CanCollide = false
 		pellet.CanQuery = false
 		local offsetX = (math.random() - 0.5) * 1.4
-		local offsetZ = (math.random() - 0.5) * 2.0
+		local offsetZ = (math.random() - 0.5) * 1.8
 		pellet.CFrame = waterCF * CFrame.new(offsetX, topY, offsetZ)
 		pellet.Parent = targetSlot.Model
 

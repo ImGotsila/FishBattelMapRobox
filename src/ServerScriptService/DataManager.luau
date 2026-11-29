@@ -169,6 +169,10 @@ local function GetDefaultProfile()
 			Streak = 0,
 		},
 		Quests = GetDefaultQuests(),
+		OwnedTrails = {},
+		EquippedTrail = "",
+		SkillTree = {},
+		LastMayorGiftAt = 0,
 		Items = table.clone(BettaConfig.StarterItems),
 		Bettas = {
 			[plakat.Id] = plakat,
@@ -312,6 +316,17 @@ local function ValidateAndMigrateProfile(profile)
 		end
 	end
 
+	if typeof(profile.OwnedTrails) ~= "table" then
+		profile.OwnedTrails = {}
+	end
+	if typeof(profile.EquippedTrail) ~= "string" or (profile.EquippedTrail ~= "" and not profile.OwnedTrails[profile.EquippedTrail]) then
+		profile.EquippedTrail = ""
+	end
+	if typeof(profile.SkillTree) ~= "table" then
+		profile.SkillTree = {}
+	end
+	profile.LastMayorGiftAt = tonumber(profile.LastMayorGiftAt) or 0
+
 	return profile
 end
 
@@ -376,9 +391,35 @@ function DataManager.GetProfile(player: Player)
 	return SessionData[player.UserId]
 end
 
+local function SyncLeaderstats(player: Player, profile)
+	if not player or not player.Parent or not profile then
+		return
+	end
+	local ls = player:FindFirstChild("leaderstats")
+	if not ls then
+		ls = Instance.new("Folder")
+		ls.Name = "leaderstats"
+		ls.Parent = player
+	end
+	local function setInt(name: string, val: number)
+		local v = ls:FindFirstChild(name)
+		if not v or not v:IsA("IntValue") then
+			if v then v:Destroy() end
+			v = Instance.new("IntValue")
+			v.Name = name
+			v.Parent = ls
+		end
+		v.Value = math.floor(val or 0)
+	end
+	setInt("เหรียญ", profile.Coins or 0)
+	setInt("ชนะ", (profile.Stats and profile.Stats.Wins) or 0)
+	setInt("RP", (profile.Stats and profile.Stats.RankPoints) or 1000)
+end
+
 function DataManager.SyncClient(player: Player)
 	local profile = SessionData[player.UserId]
 	if profile and player.Parent then
+		SyncLeaderstats(player, profile)
 		GetUpdateRemote():FireClient(player, profile)
 	end
 end

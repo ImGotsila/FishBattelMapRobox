@@ -17,28 +17,28 @@ local CLIENT_DEFS = {
 	{
 		Index = 1,
 		Name = "สมชาย_TestClient",
-		DisplayName = "[AI] สมชาย",
-		HomePos = Vector3.new(15, 0, 14),
+		DisplayName = "[AI] ลุงสมชาย",
+		HomePos = Vector3.new(19, 0, 17),
 		ShirtColor = Color3.fromRGB(48, 125, 225),
 		PantsColor = Color3.fromRGB(32, 42, 62),
 		SkinColor = Color3.fromRGB(238, 194, 156),
 		Species = "Halfmoon",
 		FishName = "มังกรฟ้า (สมชาย)",
 		FishColor = { R = 45, G = 160, B = 250 },
-		IdleSpeech = "พร้อมท้าดวลมุมน้ำเงิน!",
+		IdleSpeech = "มาแข่งปลากัดกันหนู!",
 	},
 	{
 		Index = 2,
 		Name = "เจ๊แดง_TestClient",
-		DisplayName = "[AI] เจ๊แดง",
-		HomePos = Vector3.new(-15, 0, 14),
+		DisplayName = "[AI] ป้าแดง",
+		HomePos = Vector3.new(-19, 0, 17),
 		ShirtColor = Color3.fromRGB(220, 62, 78),
 		PantsColor = Color3.fromRGB(42, 34, 48),
 		SkinColor = Color3.fromRGB(244, 204, 172),
 		Species = "Crowntail",
-		FishName = "เพลิงโลกันตร์ (เจ๊แดง)",
+		FishName = "เพลิงโลกันตร์ (ป้าแดง)",
 		FishColor = { R = 240, G = 52, B = 75 },
-		IdleSpeech = "ใครแน่มาเจอมุมแดงได้!",
+		IdleSpeech = "มุมแดงพร้อมดวลจ้า!",
 	},
 }
 
@@ -147,12 +147,12 @@ local function BuildNPC(def)
 		Weld(torso, miniFish.PrimaryPart)
 	end
 
-	-- Overhead Nametag + Speech Bubble
+	-- Overhead Nametag + Speech Bubble (compact MaxDistance so it never clutters distant views)
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "ClientTag"
-	billboard.Size = UDim2.fromOffset(220, 62)
-	billboard.StudsOffset = Vector3.new(0, 3.2, 0)
-	billboard.MaxDistance = 70
+	billboard.Size = UDim2.fromOffset(188, 52)
+	billboard.StudsOffset = Vector3.new(0, 2.9, 0)
+	billboard.MaxDistance = 34
 	billboard.Parent = head
 
 	local bg = Instance.new("Frame")
@@ -314,6 +314,8 @@ function TestClientManager.CreateRivalBetta(clientIndex: number, targetLevel: nu
 		Id = "TEST_CLIENT_" .. tostring(clientIndex) .. "_" .. tostring(math.random(100, 999)),
 		Name = def.FishName,
 		Species = def.Species,
+		Rarity = spec.DefaultRarity or "Uncommon",
+		Passive = spec.DefaultPassive or "IronScales",
 		Level = lvl,
 		Exp = 0,
 		Stats = {
@@ -324,7 +326,7 @@ function TestClientManager.CreateRivalBetta(clientIndex: number, targetLevel: nu
 			CRIT = spec.BaseStats.CRIT,
 		},
 		Skills = table.clone(spec.DefaultSkills),
-		Care = { Hunger = 90, Mood = 90, LastUpdated = os.time() },
+		Care = { Hunger = 90, Mood = 90, Cleanliness = 95, Age = math.clamp(lvl, 1, 10), LastUpdated = os.time() },
 		Color = table.clone(def.FishColor),
 	}
 end

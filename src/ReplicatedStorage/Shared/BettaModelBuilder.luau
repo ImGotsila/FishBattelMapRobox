@@ -671,6 +671,21 @@ function BettaModelBuilder.CreateItemModel(itemKey: string): Model
 			Color = roofCol,
 			Offset = CFrame.new(0, 0.35, 0),
 		})
+	elseif string.sub(itemKey, 1, 6) == "Trail_" then
+		local tKey = string.sub(itemKey, 7)
+		local tr = BettaConfig.Trails and BettaConfig.Trails[tKey]
+		local c1 = tr and Color3.fromRGB(tr.Color1[1], tr.Color1[2], tr.Color1[3]) or Color3.fromRGB(64, 198, 255)
+		local c2 = tr and Color3.fromRGB(tr.Color2[1], tr.Color2[2], tr.Color2[3]) or Color3.fromRGB(255, 212, 72)
+		for i = 1, 3 do
+			CreateStaticItemPart(model, anchor, {
+				Name = "TrailRibbon_" .. i,
+				Size = Vector3.new(0.24, 0.28, 1.7 - (i * 0.15)),
+				Color = (i % 2 == 1) and c1 or c2,
+				Material = Enum.Material.Neon,
+				Ellipsoid = true,
+				Offset = CFrame.new((i - 2) * 0.36, (i - 2) * 0.18, 0) * CFrame.Angles(math.rad(18), math.rad(-22), math.rad(12 * i)),
+			})
+		end
 	elseif itemKey == "GachaEgg" then
 		CreateStaticItemPart(model, anchor, {
 			Name = "MysteryEgg",
@@ -690,6 +705,104 @@ function BettaModelBuilder.CreateItemModel(itemKey: string): Model
 		})
 	else
 		buildJarBottle(Color3.fromRGB(225, 240, 255), Color3.fromRGB(248, 198, 72), Color3.fromRGB(82, 168, 245), false)
+	end
+
+	return model
+end
+
+-- Sculpted 3D Red Paddy Crab for the Wild Pond Catch minigame (-Z forward)
+function BettaModelBuilder.CreatePaddyCrabModel(scale: number?): Model
+	local s = scale or 1.0
+	local model = Instance.new("Model")
+	model.Name = "PaddyCrab3D"
+
+	local shellCol = Color3.fromRGB(224, 54, 48)
+	local clawCol = Color3.fromRGB(242, 82, 54)
+	local legCol = Color3.fromRGB(178, 42, 38)
+
+	local body = CreatePart({
+		Name = "Carapace",
+		Size = Vector3.new(1.25 * s, 0.56 * s, 0.98 * s),
+		Color = shellCol,
+		Material = Enum.Material.SmoothPlastic,
+		Reflectance = 0.08,
+		Anchored = true,
+		Ellipsoid = true,
+		Parent = model,
+	})
+	model.PrimaryPart = body
+
+	for _, side in ipairs({ -1, 1 }) do
+		-- Eye stalks + glossy black eyes
+		local stalk = CreatePart({
+			Name = "EyeStalk",
+			Size = Vector3.new(0.10 * s, 0.28 * s, 0.10 * s),
+			Color = clawCol,
+			Anchored = true,
+			CFrame = body.CFrame * CFrame.new(side * 0.28 * s, 0.26 * s, -0.36 * s),
+			Parent = model,
+		})
+		WeldToBody(stalk, body)
+
+		local eye = CreatePart({
+			Name = "CrabEye",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(0.17 * s, 0.17 * s, 0.17 * s),
+			Color = Color3.fromRGB(16, 16, 22),
+			Anchored = true,
+			CFrame = body.CFrame * CFrame.new(side * 0.28 * s, 0.40 * s, -0.38 * s),
+			Parent = model,
+		})
+		WeldToBody(eye, body)
+
+		-- Raised snapping pincer claws
+		local arm = CreatePart({
+			Name = "ClawArm",
+			Size = Vector3.new(0.22 * s, 0.20 * s, 0.52 * s),
+			Color = clawCol,
+			Anchored = true,
+			Ellipsoid = true,
+			CFrame = body.CFrame * CFrame.new(side * 0.64 * s, 0.10 * s, -0.44 * s) * CFrame.Angles(0, math.rad(side * -24), 0),
+			Parent = model,
+		})
+		WeldToBody(arm, body)
+
+		local pincerA = CreatePart({
+			Name = "PincerOuter",
+			Size = Vector3.new(0.32 * s, 0.26 * s, 0.56 * s),
+			Color = clawCol,
+			Anchored = true,
+			Ellipsoid = true,
+			CFrame = body.CFrame * CFrame.new(side * 0.78 * s, 0.18 * s, -0.78 * s) * CFrame.Angles(0, math.rad(side * 16), 0),
+			Parent = model,
+		})
+		WeldToBody(pincerA, body)
+
+		local pincerB = CreatePart({
+			Name = "PincerInner",
+			Size = Vector3.new(0.18 * s, 0.18 * s, 0.42 * s),
+			Color = Color3.fromRGB(255, 164, 96),
+			Anchored = true,
+			Ellipsoid = true,
+			CFrame = body.CFrame * CFrame.new(side * 0.60 * s, 0.16 * s, -0.76 * s) * CFrame.Angles(0, math.rad(side * -18), 0),
+			Parent = model,
+		})
+		WeldToBody(pincerB, body)
+
+		-- 3 walking legs per side
+		for legIdx = 1, 3 do
+			local zOff = -0.18 + (legIdx - 1) * 0.26
+			local leg = CreatePart({
+				Name = "CrabLeg_" .. legIdx,
+				Size = Vector3.new(0.58 * s, 0.12 * s, 0.14 * s),
+				Color = legCol,
+				Anchored = true,
+				Ellipsoid = true,
+				CFrame = body.CFrame * CFrame.new(side * 0.74 * s, -0.10 * s, zOff * s) * CFrame.Angles(0, math.rad(side * (legIdx - 2) * 14), math.rad(side * -24)),
+				Parent = model,
+			})
+			WeldToBody(leg, body)
+		end
 	end
 
 	return model

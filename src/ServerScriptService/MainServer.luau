@@ -41,13 +41,17 @@ local REMOTE_NAMES = {
 	"SellOrTradeBetta",
 	"SpinLuckyWheel",
 	"UpdateLeaderboard",
+	"EquipTrail",
+	"UnlockSkillNode",
+	"SpawnVehicle",
 }
 
 local ZONE_TELEPORTS = {
-	Stadium = CFrame.new(0, 3.5, 20),
-	Houses = CFrame.new(-40, 3.5, 22),
-	Market = CFrame.new(40, 3.5, 26),
-	Minigames = CFrame.new(-16, 3.5, 32),
+	Stadium = CFrame.lookAt(Vector3.new(0, 3.5, 26), Vector3.new(0, 3.5, 2)),
+	Houses = CFrame.lookAt(Vector3.new(-114, 3.5, 26), Vector3.new(-136, 3.5, 34)),
+	Market = CFrame.lookAt(Vector3.new(112, 3.5, 26), Vector3.new(134, 3.5, 34)),
+	Minigames = CFrame.lookAt(Vector3.new(-62, 3.5, 58), Vector3.new(-76, 3.5, 78)),
+	Ponds = CFrame.lookAt(Vector3.new(0, 3.5, 126), Vector3.new(-56, 3.5, 154)),
 }
 
 local function EnsureRemotes(): Folder
@@ -77,6 +81,7 @@ local TankManager = require(script.Parent:WaitForChild("TankManager"))
 local JarToolManager = require(script.Parent:WaitForChild("JarToolManager"))
 local TestClientManager = require(script.Parent:WaitForChild("TestClientManager"))
 local CombatManager = require(script.Parent:WaitForChild("CombatManager"))
+local VillageNPCManager = require(script.Parent:WaitForChild("VillageNPCManager"))
 
 local WaitingDuelPlayer: Player? = nil
 
@@ -151,6 +156,17 @@ local function HandleScoopOrReturn(player: Player, bettaId: string?)
 	local profile = DataManager.GetProfile(player)
 	if not profile then
 		return
+	end
+	if profile.ArenaBettaId and not CombatManager.IsInMatch(player) then
+		local withdrew, wMsg = CombatManager.WithdrawPlayerFromStaging(player)
+		if withdrew then
+			SyncPlayerWorld(player)
+			JarToolManager.EquipJarInHand(player)
+			if wMsg then
+				SendNotify(player, wMsg, false)
+			end
+			return
+		end
 	end
 	local targetId = (typeof(bettaId) == "string" and bettaId ~= "") and bettaId or profile.EquippedBettaId
 	if profile.CarriedBettaId == targetId then
@@ -238,11 +254,40 @@ WorldBuilder.Initialize({
 	OnOpenShop = function(triggerPlayer: Player, tabName: string?)
 		Remotes.OpenShopUI:FireClient(triggerPlayer, tabName or "Shop")
 	end,
+	OnQuickVendingBuy = function(triggerPlayer: Player)
+		local ok, msg = BettaManager.BuyItem(triggerPlayer, "Bloodworm", 3)
+		SendNotify(triggerPlayer, msg, not ok)
+		return ok
+	end,
 	OnGrantTest = function(triggerPlayer: Player)
 		HandleGrantTest(triggerPlayer)
 	end,
 	OnRestAtHome = function(triggerPlayer: Player)
 		HandleRestAtHome(triggerPlayer)
+	end,
+})
+
+VillageNPCManager.Initialize({
+	OnNotify = function(triggerPlayer: Player, msg: string, isError: boolean?)
+		SendNotify(triggerPlayer, msg, isError)
+	end,
+	OnInteract = function(triggerPlayer: Player, actionType: string, speechLbl)
+		if actionType == "MayorGift" then
+			local ok, msg = BettaManager.ClaimMayorGift(triggerPlayer)
+			SendNotify(triggerPlayer, msg, not ok)
+			if ok and speechLbl then
+				speechLbl.Text = "ขอให้เลี้ยงปลากัดให้ได้แชมป์หมู่บ้านนะหลาน!"
+			end
+		elseif actionType == "OpenPond" then
+			Remotes.OpenShopUI:FireClient(triggerPlayer, "Minigame_NetCatch")
+		elseif actionType == "OpenWheel" then
+			Remotes.OpenShopUI:FireClient(triggerPlayer, "Minigame_LuckyWheel")
+		elseif actionType == "OpenMemory" then
+			Remotes.OpenShopUI:FireClient(triggerPlayer, "Minigame_MemoryPearl")
+		elseif actionType == "SpawnCar" then
+			local ok, msg = WorldBuilder.SpawnPlayerCruiser(triggerPlayer)
+			SendNotify(triggerPlayer, msg, not ok)
+		end
 	end,
 })
 
@@ -298,7 +343,7 @@ local function OnPlayerAdded(player: Player)
 	JarToolManager.GiveOrUpdateJar(player, profile)
 	JarToolManager.BindCharacterRespawn(player, DataManager.GetProfile)
 	BroadcastLeaderboard()
-	SendNotify(player, "ยินดีต้อนรับ! ฟาร์มปลากัดส่วนตัวของคุณอยู่หลังสนามแข่ง เดินไปตักปลาหรือกด [J] ได้เลย", false)
+	SendNotify(player, "ยินดีต้อนรับสู่หมู่บ้านปลากัดไทย! กดปุ่มแผนที่เพื่อไปฟาร์มส่วนตัว หรือเดินตามทางโค้งชมหมู่บ้านได้เลย!", false)
 end
 
 Players.PlayerAdded:Connect(OnPlayerAdded)
@@ -313,6 +358,7 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	CombatManager.HandlePlayerRemoving(player)
 	TankManager.ReleaseTank(player)
 	JarToolManager.CleanupPlayer(player)
+	WorldBuilder.CleanupPlayer(player)
 	BettaManager.CleanupPlayer(player)
 	DataManager.RemoveProfile(player)
 	task.defer(BroadcastLeaderboard)
@@ -392,6 +438,18 @@ Remotes.ScoopBetta.OnServerEvent:Connect(function(player: Player, bettaId)
 	if bettaId ~= nil and typeof(bettaId) ~= "string" then
 		return
 	end
+	local profile = DataManager.GetProfile(player)
+	if profile and profile.ArenaBettaId and not CombatManager.IsInMatch(player) then
+		local withdrew, wMsg = CombatManager.WithdrawPlayerFromStaging(player)
+		if withdrew then
+			SyncPlayerWorld(player)
+			JarToolManager.EquipJarInHand(player)
+			if wMsg then
+				SendNotify(player, wMsg, false)
+			end
+			return
+		end
+	end
 	local ok, msg = BettaManager.ScoopBetta(player, bettaId)
 	SendNotify(player, msg, not ok)
 	if ok then
@@ -401,6 +459,10 @@ Remotes.ScoopBetta.OnServerEvent:Connect(function(player: Player, bettaId)
 end)
 
 Remotes.ReturnBetta.OnServerEvent:Connect(function(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if profile and profile.ArenaBettaId and not CombatManager.IsInMatch(player) then
+		CombatManager.WithdrawPlayerFromStaging(player)
+	end
 	local ok, msg = BettaManager.ReturnBettaToTank(player)
 	SendNotify(player, msg, not ok)
 	if ok then
@@ -605,4 +667,35 @@ Remotes.SpinLuckyWheel.OnServerEvent:Connect(function(player: Player)
 	else
 		SendNotify(player, msg, true)
 	end
+end)
+
+Remotes.EquipTrail.OnServerEvent:Connect(function(player: Player, trailKey)
+	if typeof(trailKey) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.BuyOrEquipTrail(player, trailKey)
+	SendNotify(player, msg, not ok)
+	if ok then
+		local profile = DataManager.GetProfile(player)
+		if profile then
+			JarToolManager.ApplyPlayerTrail(player, profile)
+		end
+	end
+end)
+
+Remotes.UnlockSkillNode.OnServerEvent:Connect(function(player: Player, nodeKey)
+	if typeof(nodeKey) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.UnlockSkillNode(player, nodeKey)
+	SendNotify(player, msg, not ok)
+end)
+
+Remotes.SpawnVehicle.OnServerEvent:Connect(function(player: Player)
+	if CombatManager.IsInMatch(player) then
+		SendNotify(player, "ไม่สามารถเรียกรถระหว่างประลองได้", true)
+		return
+	end
+	local ok, msg = WorldBuilder.SpawnPlayerCruiser(player)
+	SendNotify(player, msg, not ok)
 end)

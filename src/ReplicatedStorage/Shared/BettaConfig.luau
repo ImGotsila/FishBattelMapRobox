@@ -503,6 +503,132 @@ BettaConfig.LuckyWheelPrizes = {
 	{ Label = "แจ็คพอต! +3,000 เหรียญ +300 แต้ม", ShortLabel = "JACKPOT!", Weight = 4, ColorRGB = { 250, 202, 58 }, Coins = 3000, Points = 300 },
 }
 
+BettaConfig.TrailOrder = { "AquaStream", "EmeraldLotus", "CrimsonFlare", "RainbowHalfmoon", "GoldenChampion", "CosmicGalaxy" }
+
+BettaConfig.Trails = {
+	AquaStream = {
+		Name = "เส้นแสงสายน้ำใส",
+		Price = 350,
+		SpeedBonus = 3,
+		Color1 = { 64, 198, 255 },
+		Color2 = { 195, 246, 255 },
+		Description = "ออร่าสายน้ำเย็นสดชื่น วิ่งไวขึ้น +3",
+	},
+	EmeraldLotus = {
+		Name = "เส้นแสงใบบัวมรกต",
+		Price = 500,
+		SpeedBonus = 4,
+		Color1 = { 58, 224, 142 },
+		Color2 = { 204, 255, 168 },
+		Description = "ประกายมรกตธรรมชาติ วิ่งไวขึ้น +4",
+	},
+	CrimsonFlare = {
+		Name = "เส้นแสงเพลิงปลากัด",
+		Price = 800,
+		SpeedBonus = 5,
+		Color1 = { 255, 78, 64 },
+		Color2 = { 255, 198, 62 },
+		Description = "เปลวไฟนักสู้สุดเท่ วิ่งไวขึ้น +5",
+	},
+	RainbowHalfmoon = {
+		Name = "เส้นแสงรุ้งฮาล์ฟมูน",
+		Price = 1200,
+		SpeedBonus = 6,
+		Color1 = { 255, 98, 214 },
+		Color2 = { 78, 218, 255 },
+		Description = "พัดสีรุ้งสดใสสะดุดตา วิ่งไวขึ้น +6",
+	},
+	GoldenChampion = {
+		Name = "ออร่าทองเจ้าสังเวียน",
+		Price = 2000,
+		SpeedBonus = 7,
+		Color1 = { 255, 212, 58 },
+		Color2 = { 255, 248, 178 },
+		Description = "แสงทองคำระดับแชมป์หมู่บ้าน วิ่งไวขึ้น +7",
+	},
+	CosmicGalaxy = {
+		Name = "เส้นแสงดาราจักรกาแล็กซี่",
+		Price = 3200,
+		SpeedBonus = 8,
+		Color1 = { 178, 72, 255 },
+		Color2 = { 72, 238, 255 },
+		Description = "ประกายดาวกาแล็กซี่สูงสุด วิ่งไวขึ้น +8",
+	},
+}
+
+BettaConfig.SkillTreeOrder = { "FeedMaster", "PondMaster", "TrainerPro", "ArenaFury", "DragonScales", "GrandBreeder" }
+
+BettaConfig.SkillTree = {
+	FeedMaster = {
+		Name = "มือทองนักป้อน",
+		ShortDesc = "EXP อาหาร +25%",
+		Description = "ป้อนอาหารทุกชนิดให้ปลากัดได้รับ EXP เพิ่มขึ้น +25% ถาวร",
+		CostPoints = 100,
+		Col = 1,
+		Row = 2,
+		AccentRGB = { 72, 218, 138 },
+	},
+	PondMaster = {
+		Name = "เซียนช้อนปลาทุ่งนา",
+		ShortDesc = "เงินมินิเกม +30%",
+		Description = "รับเหรียญและแต้มดาวจากมินิเกมช้อนปลา & จับคู่เพิ่มขึ้น +30%",
+		CostPoints = 150,
+		Requires = "FeedMaster",
+		Col = 2,
+		Row = 1,
+		AccentRGB = { 58, 198, 245 },
+	},
+	TrainerPro = {
+		Name = "ครูฝึกปลากัดเอก",
+		ShortDesc = "ฝึกสเตตัส +1 พิเศษ",
+		Description = "เมื่อฝึกซ้อมปลากัดสำเร็จ รับโบนัสสเตตัสหลักเพิ่มพิเศษอีก +1 ทุกครั้ง",
+		CostPoints = 150,
+		Requires = "FeedMaster",
+		Col = 2,
+		Row = 3,
+		AccentRGB = { 242, 146, 58 },
+	},
+	ArenaFury = {
+		Name = "จิตวิญญาณนักสู้",
+		ShortDesc = "เริ่มแข่ง +20 EN",
+		Description = "ปลากัดของคุณเริ่มยกแรกในสนามประลองด้วยพลังสกิล +20 EN (เป็น 45 EN!)",
+		CostPoints = 250,
+		Requires = "PondMaster",
+		Col = 3,
+		Row = 1,
+		AccentRGB = { 242, 78, 92 },
+	},
+	DragonScales = {
+		Name = "เกล็ดมังกรคุ้มภัย",
+		ShortDesc = "เลือดในสนาม +15%",
+		Description = "เพิ่มพลังชีวิตสูงสุด (Max HP) ในสนามแข่งให้ปลากัดทุกตัวของคุณ +15%",
+		CostPoints = 250,
+		Requires = "TrainerPro",
+		Col = 3,
+		Row = 3,
+		AccentRGB = { 92, 148, 255 },
+	},
+	GrandBreeder = {
+		Name = "ปรมาจารย์เพาะพันธุ์ทอง",
+		ShortDesc = "ลูกปลาเก่ง + หายากขึ้น",
+		Description = "เพิ่มสเตตัสลูกปลาที่เกิดใหม่ทุกค่า +10% และเพิ่มโอกาสกลายพันธุ์ระดับสูง!",
+		CostPoints = 400,
+		RequiresAny = { "ArenaFury", "DragonScales" },
+		Col = 4,
+		Row = 2,
+		AccentRGB = { 252, 204, 68 },
+	},
+}
+
+BettaConfig.Emotes = {
+	{ Key = "Wave", Name = "โบกมือทักทาย", R15 = "rbxassetid://507770239", R6 = "rbxassetid://128777973", ColorRGB = { 64, 182, 255 } },
+	{ Key = "Cheer", Name = "กระโดดไชโย!", R15 = "rbxassetid://507770677", R6 = "rbxassetid://129423131", ColorRGB = { 72, 218, 132 } },
+	{ Key = "Dance1", Name = "เต้นฉลองแชมป์", R15 = "rbxassetid://507771019", R6 = "rbxassetid://182435998", ColorRGB = { 252, 198, 62 } },
+	{ Key = "Dance2", Name = "เต้นจังหวะสนุก", R15 = "rbxassetid://507776043", R6 = "rbxassetid://182436842", ColorRGB = { 242, 108, 178 } },
+	{ Key = "Dance3", Name = "เต้นสายพลิ้ว", R15 = "rbxassetid://507777268", R6 = "rbxassetid://182436935", ColorRGB = { 168, 96, 255 } },
+	{ Key = "Laugh", Name = "หัวเราะอารมณ์ดี", R15 = "rbxassetid://507770818", R6 = "rbxassetid://129423030", ColorRGB = { 255, 142, 58 } },
+}
+
 BettaConfig.StarterItems = {
 	Pellet = 50,
 	MosquitoLarva = 30,

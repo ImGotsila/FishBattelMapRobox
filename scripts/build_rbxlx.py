@@ -15,6 +15,8 @@ OUT_FILES = [
     ROOT / "BettaVillage_v8.rbxlx",
     ROOT / "BettaVillage_v9.rbxlx",
     ROOT / "BettaVillage_v10.rbxlx",
+    ROOT / "BettaVillage_v11.rbxlx",
+    ROOT / "BettaVillage_v12.rbxlx",
 ]
 
 REMOTES = [
@@ -48,6 +50,9 @@ REMOTES = [
     "SellOrTradeBetta",
     "SpinLuckyWheel",
     "UpdateLeaderboard",
+    "EquipTrail",
+    "UnlockSkillNode",
+    "SpawnVehicle",
 ]
 
 
@@ -141,8 +146,8 @@ def main() -> None:
             prop_bool("Anchored", True),
             prop_bool("Locked", True),
             prop_cframe("CFrame", 0, -8, 0),
-            prop_vector3("size", 440, 16, 440),
-            prop_color3uint8("Color3uint8", 68, 120, 58),
+            prop_vector3("size", 780, 16, 780),
+            prop_color3uint8("Color3uint8", 66, 122, 58),
             prop_token("Material", 1280),
             prop_token("TopSurface", 0),
             prop_token("BottomSurface", 0),
@@ -156,9 +161,10 @@ def main() -> None:
         "SpawnLocation",
         [
             prop_bool("Anchored", True),
-            prop_cframe("CFrame", 0, 0.5, 36),
-            prop_vector3("size", 8, 1, 8),
-            prop_color3uint8("Color3uint8", 132, 122, 106),
+            prop_cframe("CFrame", 0, 0.25, 58),
+            prop_vector3("size", 10, 0.5, 10),
+            prop_float("Transparency", 1.0),
+            prop_color3uint8("Color3uint8", 162, 144, 118),
             prop_int("Duration", 0),
             prop_token("TopSurface", 0),
             prop_token("BottomSurface", 0),
@@ -169,9 +175,10 @@ def main() -> None:
     tanks_folder = item(refs, "Folder", "Tanks", [], indent=2)
     arena_folder = item(refs, "Folder", "CombatArena", [], indent=2)
     world_folder = item(refs, "Folder", "WorldDecor", [], indent=2)
+    npcs_folder = item(refs, "Folder", "VillageNPCs", [], indent=2)
     clients_folder = item(refs, "Folder", "TestClients", [], indent=2)
 
-    workspace_item = item(refs, "Workspace", "Workspace", [], [baseplate, spawn, tanks_folder, arena_folder, world_folder, clients_folder], indent=1)
+    workspace_item = item(refs, "Workspace", "Workspace", [], [baseplate, spawn, tanks_folder, arena_folder, world_folder, npcs_folder, clients_folder], indent=1)
 
     # Future Lighting + Atmosphere + Post-Processing (Balanced non-overexposed)
     atmo = item(
@@ -263,6 +270,7 @@ def main() -> None:
         make_script_item(refs, "ModuleScript", "DataManager", sss_dir / "DataManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "BettaManager", sss_dir / "BettaManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "WorldBuilder", sss_dir / "WorldBuilder.luau", indent=2),
+        make_script_item(refs, "ModuleScript", "VillageNPCManager", sss_dir / "VillageNPCManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "TankManager", sss_dir / "TankManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "JarToolManager", sss_dir / "JarToolManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "TestClientManager", sss_dir / "TestClientManager.luau", indent=2),
@@ -282,7 +290,7 @@ def main() -> None:
         prop_bool("EnableMouseLockOption", False),
         prop_token("CameraMode", 0),
         prop_float("CameraMinZoomDistance", 5.0),
-        prop_float("CameraMaxZoomDistance", 52.0),
+        prop_float("CameraMaxZoomDistance", 58.0),
     ]
     starter_player_item = item(refs, "StarterPlayer", "StarterPlayer", starter_player_props, [sps_folder], indent=1)
 
@@ -302,8 +310,11 @@ def main() -> None:
     )
 
     for out_path in OUT_FILES:
-        out_path.write_text(xml_content, encoding="utf-8")
-        print(f"Built {out_path.name}: {len(sss_items) + len(shared_items) + len(sps_items)} scripts, {len(REMOTES)} RemoteEvents ({out_path.stat().st_size} bytes)")
+        try:
+            out_path.write_text(xml_content, encoding="utf-8")
+            print(f"Built {out_path.name}: {len(sss_items) + len(shared_items) + len(sps_items)} scripts, {len(REMOTES)} RemoteEvents ({out_path.stat().st_size} bytes)")
+        except PermissionError:
+            print(f"Skipped {out_path.name} (currently locked in Roblox Studio)")
 
 
 if __name__ == "__main__":

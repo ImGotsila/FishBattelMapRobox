@@ -588,12 +588,15 @@ local function CreateFighterState(slot, side: string)
 	local moodBonus = (mood >= 80) and 1.1 or 1.0
 	local hungerPenalty = (hunger < 20) and 0.8 or 1.0
 
+	local ownerProfile = slot.Player and DataManager.GetProfile(slot.Player)
+	local skillTree = ownerProfile and ownerProfile.SkillTree or nil
 	local passive = bettaData.Passive and BettaConfig.Passives and BettaConfig.Passives[bettaData.Passive]
-	local hpMult = (passive and passive.HpMult) or 1.0
+	local hpMult = ((passive and passive.HpMult) or 1.0) * ((skillTree and skillTree.DragonScales) and 1.15 or 1.0)
 	local atkMult = (passive and passive.AtkMult) or 1.0
 	local defMult = (passive and passive.DefMult) or 1.0
 	local critAdd = (passive and passive.CritAdd) or 0.0
 	local enMult = (passive and passive.EnMult) or 1.0
+	local startEn = (skillTree and skillTree.ArenaFury) and 45 or 25
 
 	local maxHP = math.max(10, math.round(bettaData.Stats.HP * hpMult))
 	return {
@@ -610,7 +613,8 @@ local function CreateFighterState(slot, side: string)
 		SPD = bettaData.Stats.SPD,
 		CRIT = math.min(0.75, (bettaData.Stats.CRIT or 0.1) + critAdd),
 		EnMult = enMult,
-		Energy = 25,
+		StartEnergy = startEn,
+		Energy = startEn,
 		MaxEnergy = 100,
 		Cooldowns = {},
 		BuffMultiplier = 1.0,
@@ -717,15 +721,22 @@ local function SanitizeMatchConfig(rawConfig)
 end
 
 local function BroadcastStateUpdate(match)
+	local nowClk = os.clock()
 	FireCombatAudience(match, "StateUpdate", function(viewer: Player)
 		local p2Perspective = (match.P2.Player == viewer)
 		local you = p2Perspective and match.P2 or match.P1
 		local enemy = p2Perspective and match.P1 or match.P2
+		local cdRem = {}
+		for _, sk in ipairs(you.Betta.Skills or {}) do
+			local expAt = you.Cooldowns[sk] or 0
+			cdRem[sk] = (expAt > nowClk) and (math.round((expAt - nowClk) * 10) / 10) or 0
+		end
 		return {
 			YouHP = you.CurrentHP,
 			YouMaxHP = you.MaxHP,
 			YouEN = you.Energy,
 			YouBuff = GetActiveBuff(you) > 1.0,
+			YouCooldowns = cdRem,
 			EnemyHP = enemy.CurrentHP,
 			EnemyMaxHP = enemy.MaxHP,
 			EnemyEN = enemy.Energy,
@@ -1074,6 +1085,7 @@ local function StartMatchFromStadiumSlots(isBotMatch: boolean, isExhibition: boo
 		RedWins = 0,
 		BlueWins = 0,
 		TimeLeft = cfg.RoundSeconds,
+		FightStarted = false,
 		InIntermission = false,
 		RoundEnding = false,
 		P1 = p1,
@@ -1081,6 +1093,7 @@ local function StartMatchFromStadiumSlots(isBotMatch: boolean, isExhibition: boo
 		Spectators = spectators or {},
 	}
 
+	Stadium.ActiveMatch = match
 	if p1.Player then
 		ActiveMatches[p1.Player.UserId] = match
 	end
@@ -1091,6 +1104,9 @@ local function StartMatchFromStadiumSlots(isBotMatch: boolean, isExhibition: boo
 	task.spawn(function()
 		local countdownSec = BettaConfig.Constants.CountdownSeconds or 5
 		for count = countdownSec, 1, -1 do
+			if match.IsFinished then
+				return
+			end
 			if (p1.Player and not p1.Player.Parent) or (p2.Player and not p2.Player.Parent) then
 				FinishMatch(match, (p1.Player and not p1.Player.Parent) and p2 or p1, (p1.Player and not p1.Player.Parent) and p1 or p2, "ผู้เล่นออกจากเกม")
 				return
@@ -1112,7 +1128,10 @@ local function StartMatchFromStadiumSlots(isBotMatch: boolean, isExhibition: boo
 			task.wait(1)
 		end
 
-		Stadium.ActiveMatch = match
+		if match.IsFinished then
+			return
+		end
+		match.FightStarted = true
 
 		FireCombatAudience(match, "MatchStart", function(viewer: Player)
 			local isP2 = (p2.Player == viewer)
@@ -1150,7 +1169,7 @@ local function StartMatchFromStadiumSlots(isBotMatch: boolean, isExhibition: boo
 				for _, fighter in ipairs({ p1, p2 }) do
 					local healAmount = math.max(1, math.round(fighter.MaxHP * 0.35))
 					fighter.CurrentHP = math.min(fighter.MaxHP, fighter.CurrentHP + healAmount)
-					fighter.Energy = 30
+					fighter.Energy = math.min(100, (fighter.StartEnergy or 25) + 5)
 					fighter.Cooldowns = {}
 					fighter.BuffExpiresAt = 0
 					fighter.BuffMultiplier = 1.0
@@ -1349,7 +1368,7 @@ local function StartHeartbeatLoop()
 		local waterCF = Stadium.Water.CFrame
 		local now = os.clock()
 
-		if Stadium.ActiveMatch then
+		if Stadium.ActiveMatch and Stadium.ActiveMatch.FightStarted then
 			local m = Stadium.ActiveMatch
 			for _, f in ipairs({ m.P1, m.P2 }) do
 				local other = (f == m.P1) and m.P2 or m.P1
@@ -1635,13 +1654,27 @@ end
 
 function CombatManager.UseSkill(player: Player, skillKey: string)
 	local match = ActiveMatches[player.UserId]
-	if not match or match.IsFinished then
+	if not match or match.IsFinished or not match.FightStarted then
 		return
 	end
 
 	local userState = (match.P1.Player == player) and match.P1 or match.P2
 	local enemyState = (userState == match.P1) and match.P2 or match.P1
 	ExecuteSkill(match, userState, enemyState, skillKey)
+end
+
+function CombatManager.WithdrawPlayerFromStaging(player: Player): (boolean, string?)
+	if not player or ActiveMatches[player.UserId] or Stadium.IsBusy then
+		return false, nil
+	end
+	if Stadium.Red and Stadium.Red.Player == player then
+		WithdrawCornerSlot("Red")
+		return true, "เรียกปลากัดกลับจากมุมแดงใส่โหลพกพาแล้ว"
+	elseif Stadium.Blue and Stadium.Blue.Player == player then
+		WithdrawCornerSlot("Blue")
+		return true, "เรียกปลากัดกลับจากมุมน้ำเงินใส่โหลพกพาแล้ว"
+	end
+	return false, nil
 end
 
 function CombatManager.HandlePlayerRemoving(player: Player)

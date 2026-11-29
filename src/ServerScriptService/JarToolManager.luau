@@ -6,6 +6,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
+local BettaConfig = require(SharedFolder:WaitForChild("BettaConfig"))
 local BettaModelBuilder = require(SharedFolder:WaitForChild("BettaModelBuilder"))
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
 
@@ -40,10 +41,88 @@ local function CreateJarVisualPart(parent: Instance, handle: BasePart, props)
 	return part
 end
 
+function JarToolManager.ApplyPlayerTrail(player: Player, profile)
+	local character = player and player.Character
+	if not character then
+		return
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local baseSpeed = 18
+
+	if root and root:IsA("BasePart") then
+		for _, oldName in ipairs({ "TrailAttTop", "TrailAttBot", "BettaSimTrail", "BettaTrailSparkles" }) do
+			local oldInst = root:FindFirstChild(oldName)
+			if oldInst then
+				oldInst:Destroy()
+			end
+		end
+
+		local tKey = profile and profile.EquippedTrail or ""
+		local trCfg = (tKey ~= "" and BettaConfig.Trails) and BettaConfig.Trails[tKey] or nil
+		if trCfg then
+			local att0 = Instance.new("Attachment")
+			att0.Name = "TrailAttTop"
+			att0.Position = Vector3.new(0, 1.2, 0.35)
+			att0.Parent = root
+
+			local att1 = Instance.new("Attachment")
+			att1.Name = "TrailAttBot"
+			att1.Position = Vector3.new(0, -1.2, 0.35)
+			att1.Parent = root
+
+			local c1 = Color3.fromRGB(trCfg.Color1[1], trCfg.Color1[2], trCfg.Color1[3])
+			local c2 = Color3.fromRGB(trCfg.Color2[1], trCfg.Color2[2], trCfg.Color2[3])
+
+			local trail = Instance.new("Trail")
+			trail.Name = "BettaSimTrail"
+			trail.Attachment0 = att0
+			trail.Attachment1 = att1
+			trail.Color = ColorSequence.new(c1, c2)
+			trail.LightEmission = 0.85
+			trail.Lifetime = 0.55
+			trail.MinLength = 0.08
+			trail.FaceCamera = true
+			trail.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.12),
+				NumberSequenceKeypoint.new(0.7, 0.45),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			trail.WidthScale = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1.0),
+				NumberSequenceKeypoint.new(1, 0.15),
+			})
+			trail.Parent = root
+
+			local sparkles = Instance.new("ParticleEmitter")
+			sparkles.Name = "BettaTrailSparkles"
+			sparkles.Color = ColorSequence.new(c1, c2)
+			sparkles.LightEmission = 0.9
+			sparkles.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.22), NumberSequenceKeypoint.new(1, 0) })
+			sparkles.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.15), NumberSequenceKeypoint.new(1, 1) })
+			sparkles.Lifetime = NumberRange.new(0.45, 0.85)
+			sparkles.Rate = 12
+			sparkles.Speed = NumberRange.new(1.0, 2.5)
+			sparkles.SpreadAngle = Vector2.new(80, 80)
+			sparkles.Parent = root
+
+			if humanoid then
+				humanoid.WalkSpeed = baseSpeed + (trCfg.SpeedBonus or 4)
+			end
+			return
+		end
+	end
+
+	if humanoid then
+		humanoid.WalkSpeed = baseSpeed
+	end
+end
+
 function JarToolManager.GiveOrUpdateJar(player: Player, profile)
 	if not player or not player.Parent or not profile or not profile.Bettas then
 		return
 	end
+	JarToolManager.ApplyPlayerTrail(player, profile)
 
 	local carriedBetta = nil
 	if profile.CarriedBettaId and profile.Bettas[profile.CarriedBettaId] then
@@ -131,12 +210,12 @@ function JarToolManager.GiveOrUpdateJar(player: Player, profile)
 		end
 	end
 
-	-- Mini overhead tag on jar
+	-- Mini overhead tag on jar (compact distance so it never overlaps farm tank cards)
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "JarTag"
-	billboard.Size = UDim2.fromOffset(172, 34)
-	billboard.StudsOffset = Vector3.new(0, 1.35, 0)
-	billboard.MaxDistance = 30
+	billboard.Size = UDim2.fromOffset(156, 30)
+	billboard.StudsOffset = Vector3.new(0, 1.25, 0)
+	billboard.MaxDistance = 14
 	billboard.Parent = handle
 
 	local bg = Instance.new("Frame")
@@ -197,8 +276,12 @@ function JarToolManager.BindCharacterRespawn(player: Player, getProfileFn)
 	if RespawnConnections[player.UserId] then
 		RespawnConnections[player.UserId]:Disconnect()
 	end
-	RespawnConnections[player.UserId] = player.CharacterAdded:Connect(function()
-		task.defer(function()
+	RespawnConnections[player.UserId] = player.CharacterAdded:Connect(function(char)
+		task.spawn(function()
+			if char then
+				char:WaitForChild("HumanoidRootPart", 5)
+				char:WaitForChild("Humanoid", 5)
+			end
 			local profile = getProfileFn(player)
 			if profile then
 				JarToolManager.GiveOrUpdateJar(player, profile)
