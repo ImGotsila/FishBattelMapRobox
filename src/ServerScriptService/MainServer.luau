@@ -1,0 +1,608 @@
+-- ServerScriptService/MainServer (Script)
+-- Entry point: ensures 28 Remotes exist, wires Private Betta Farm, Carry Jar conservation, Timed Breeding Loop, Test Clients, and Stadium combat.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterPlayer = game:GetService("StarterPlayer")
+
+pcall(function()
+	StarterPlayer.EnableMouseLockOption = false
+	StarterPlayer.CameraMode = Enum.CameraMode.Classic
+end)
+
+local REMOTE_NAMES = {
+	"FeedBetta",
+	"RequestDuel",
+	"UseSkill",
+	"UpdatePlayerData",
+	"CombatEvent",
+	"EquipBetta",
+	"BuyBetta",
+	"Notify",
+	"RequestSync",
+	"UseItem",
+	"BuyItem",
+	"GrantTestResources",
+	"OpenShopUI",
+	"EquipJar",
+	"EnterStadiumCorner",
+	"StartExhibition",
+	"TeleportZone",
+	"CleanTank",
+	"RollGacha",
+	"BreedBettas",
+	"ScoopBetta",
+	"ReturnBetta",
+	"CollectBreeding",
+	"CancelBreeding",
+	"TrainBetta",
+	"BuyFarmUpgrade",
+	"ClaimQuest",
+	"SellOrTradeBetta",
+	"SpinLuckyWheel",
+	"UpdateLeaderboard",
+}
+
+local ZONE_TELEPORTS = {
+	Stadium = CFrame.new(0, 3.5, 20),
+	Houses = CFrame.new(-40, 3.5, 22),
+	Market = CFrame.new(40, 3.5, 26),
+	Minigames = CFrame.new(-16, 3.5, 32),
+}
+
+local function EnsureRemotes(): Folder
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	if not remotes then
+		remotes = Instance.new("Folder")
+		remotes.Name = "Remotes"
+		remotes.Parent = ReplicatedStorage
+	end
+	for _, remoteName in ipairs(REMOTE_NAMES) do
+		if not remotes:FindFirstChild(remoteName) then
+			local re = Instance.new("RemoteEvent")
+			re.Name = remoteName
+			re.Parent = remotes
+		end
+	end
+	return remotes
+end
+
+local Remotes = EnsureRemotes()
+local NotifyRemote = Remotes:WaitForChild("Notify")
+
+local DataManager = require(script.Parent:WaitForChild("DataManager"))
+local BettaManager = require(script.Parent:WaitForChild("BettaManager"))
+local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
+local TankManager = require(script.Parent:WaitForChild("TankManager"))
+local JarToolManager = require(script.Parent:WaitForChild("JarToolManager"))
+local TestClientManager = require(script.Parent:WaitForChild("TestClientManager"))
+local CombatManager = require(script.Parent:WaitForChild("CombatManager"))
+
+local WaitingDuelPlayer: Player? = nil
+
+local function SendNotify(player: Player, msg: string, isError: boolean?)
+	if player and player.Parent then
+		NotifyRemote:FireClient(player, msg, isError == true)
+	end
+end
+
+local function SyncPlayerWorld(player: Player)
+	local updated = DataManager.GetProfile(player)
+	if updated then
+		TankManager.UpdatePlayerTank(player, updated)
+		JarToolManager.GiveOrUpdateJar(player, updated)
+	end
+	return updated
+end
+
+local function BroadcastLeaderboard()
+	local entries = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		local prof = DataManager.GetProfile(p)
+		if prof and prof.Stats then
+			table.insert(entries, {
+				UserId = p.UserId,
+				DisplayName = p.DisplayName,
+				RankPoints = prof.Stats.RankPoints or 1000,
+				Wins = prof.Stats.Wins or 0,
+				Losses = prof.Stats.Losses or 0,
+				Streak = prof.Stats.Streak or 0,
+			})
+		end
+	end
+	table.sort(entries, function(a, b)
+		if a.RankPoints ~= b.RankPoints then
+			return a.RankPoints > b.RankPoints
+		end
+		return a.Wins > b.Wins
+	end)
+	while #entries > 8 do
+		table.remove(entries)
+	end
+	WorldBuilder.UpdateLeaderboardBoard(entries)
+	Remotes.UpdateLeaderboard:FireAllClients(entries)
+end
+
+local function HandleFeedRequest(player: Player, bettaId: string?, foodKey: string?)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return
+	end
+	local targetId = (typeof(bettaId) == "string" and bettaId ~= "") and bettaId or profile.EquippedBettaId
+	local targetFood = (typeof(foodKey) == "string" and foodKey ~= "") and foodKey or "Pellet"
+
+	local ok, msg = BettaManager.FeedBetta(player, targetId, targetFood)
+	SendNotify(player, msg, not ok)
+	if ok then
+		TankManager.SpawnFoodEffect(player, targetFood, targetId)
+		SyncPlayerWorld(player)
+	end
+end
+
+local function HandleEquipRequest(player: Player, bettaId: string)
+	local ok, msg = BettaManager.EquipBetta(player, bettaId)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end
+
+local function HandleScoopOrReturn(player: Player, bettaId: string?)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return
+	end
+	local targetId = (typeof(bettaId) == "string" and bettaId ~= "") and bettaId or profile.EquippedBettaId
+	if profile.CarriedBettaId == targetId then
+		local ok, msg = BettaManager.ReturnBettaToTank(player)
+		SendNotify(player, msg, not ok)
+		if ok then
+			SyncPlayerWorld(player)
+			JarToolManager.UnequipJar(player)
+		end
+	else
+		local ok, msg = BettaManager.ScoopBetta(player, targetId)
+		SendNotify(player, msg, not ok)
+		if ok then
+			SyncPlayerWorld(player)
+			JarToolManager.EquipJarInHand(player)
+		end
+	end
+end
+
+local function HandleGrantTest(player: Player)
+	local ok, msg = BettaManager.GrantTestResources(player)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end
+
+local function HandleRestAtHome(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if not profile or not profile.Bettas then
+		return
+	end
+	local now = os.time()
+	for _, betta in pairs(profile.Bettas) do
+		betta.Care.Hunger = 100
+		betta.Care.Mood = 100
+		betta.Care.Cleanliness = 100
+		betta.Care.LastUpdated = now
+	end
+	DataManager.SyncClient(player)
+	SyncPlayerWorld(player)
+	SendNotify(player, "พักผ่อนที่บ้านสำเร็จ! ฟื้นฟูความอิ่ม อารมณ์ และน้ำสะอาด 100% แล้ว", false)
+end
+
+local function HandleDuelRequest(player: Player, mode: string?, matchConfig)
+	if CombatManager.IsInMatch(player) then
+		SendNotify(player, "คุณกำลังอยู่ในการแข่งขันอยู่แล้ว", true)
+		return
+	end
+
+	if mode == "Bot" then
+		if WaitingDuelPlayer == player then
+			WaitingDuelPlayer = nil
+		end
+		local ok, err = CombatManager.StartBotDuel(player, matchConfig)
+		if not ok and err then
+			SendNotify(player, err, true)
+		end
+		return
+	end
+
+	if WaitingDuelPlayer == player then
+		WaitingDuelPlayer = nil
+		SendNotify(player, "ยกเลิกการรอคิว PvP แล้ว", false)
+		return
+	end
+
+	if WaitingDuelPlayer and WaitingDuelPlayer.Parent then
+		local opponent = WaitingDuelPlayer
+		WaitingDuelPlayer = nil
+		local ok, err = CombatManager.StartDuel(opponent, player, matchConfig)
+		if not ok and err then
+			SendNotify(player, err, true)
+			SendNotify(opponent, err, true)
+		end
+	else
+		WaitingDuelPlayer = player
+		SendNotify(player, "กำลังรอผู้เล่นอื่นกดดวล PvP... (กดอีกครั้งเพื่อยกเลิก หรือลองดวล AI Client)", false)
+	end
+end
+
+TestClientManager.Initialize()
+
+WorldBuilder.Initialize({
+	OnOpenShop = function(triggerPlayer: Player, tabName: string?)
+		Remotes.OpenShopUI:FireClient(triggerPlayer, tabName or "Shop")
+	end,
+	OnGrantTest = function(triggerPlayer: Player)
+		HandleGrantTest(triggerPlayer)
+	end,
+	OnRestAtHome = function(triggerPlayer: Player)
+		HandleRestAtHome(triggerPlayer)
+	end,
+})
+
+TankManager.Initialize({
+	OnFeed = function(triggerPlayer: Player, bettaId: string?)
+		HandleFeedRequest(triggerPlayer, bettaId, "Pellet")
+	end,
+	OnScoopOrReturn = function(triggerPlayer: Player, bettaId: string?)
+		HandleScoopOrReturn(triggerPlayer, bettaId)
+	end,
+	OnBreedingInteract = function(triggerPlayer: Player)
+		local profile = DataManager.GetProfile(triggerPlayer)
+		if profile and profile.Breeding and profile.Breeding.Status == "Ready" then
+			local ok, msg = BettaManager.CollectBreeding(triggerPlayer)
+			SendNotify(triggerPlayer, msg, not ok)
+			if ok then
+				SyncPlayerWorld(triggerPlayer)
+			end
+		else
+			Remotes.OpenShopUI:FireClient(triggerPlayer, "Breeding")
+		end
+	end,
+	OnTrain = function(triggerPlayer: Player, mode: string)
+		local valid = { Mirror = true, Current = true, Shield = true, NetCatch = true, MemoryPearl = true }
+		local resolved = valid[mode] and mode or "Mirror"
+		Remotes.OpenShopUI:FireClient(triggerPlayer, "Minigame_" .. resolved)
+	end,
+})
+
+CombatManager.Initialize({
+	OnProfileUpdated = function(updatedPlayer: Player, updatedProfile)
+		TankManager.UpdatePlayerTank(updatedPlayer, updatedProfile)
+		JarToolManager.GiveOrUpdateJar(updatedPlayer, updatedProfile)
+		BroadcastLeaderboard()
+	end,
+	OnCornerPrompt = function(triggerPlayer: Player, side: string)
+		local ok, msg = CombatManager.EnterCorner(triggerPlayer, side, false)
+		if msg then
+			SendNotify(triggerPlayer, msg, not ok)
+		end
+	end,
+})
+
+local function OnPlayerAdded(player: Player)
+	pcall(function()
+		player.DevEnableMouseLock = false
+		player.CameraMode = Enum.CameraMode.Classic
+		player.CameraMinZoomDistance = 5
+		player.CameraMaxZoomDistance = 52
+	end)
+	local profile = DataManager.LoadProfile(player)
+	TankManager.AssignTank(player, profile)
+	JarToolManager.GiveOrUpdateJar(player, profile)
+	JarToolManager.BindCharacterRespawn(player, DataManager.GetProfile)
+	BroadcastLeaderboard()
+	SendNotify(player, "ยินดีต้อนรับ! ฟาร์มปลากัดส่วนตัวของคุณอยู่หลังสนามแข่ง เดินไปตักปลาหรือกด [J] ได้เลย", false)
+end
+
+Players.PlayerAdded:Connect(OnPlayerAdded)
+for _, existingPlayer in ipairs(Players:GetPlayers()) do
+	task.spawn(OnPlayerAdded, existingPlayer)
+end
+
+Players.PlayerRemoving:Connect(function(player: Player)
+	if WaitingDuelPlayer == player then
+		WaitingDuelPlayer = nil
+	end
+	CombatManager.HandlePlayerRemoving(player)
+	TankManager.ReleaseTank(player)
+	JarToolManager.CleanupPlayer(player)
+	BettaManager.CleanupPlayer(player)
+	DataManager.RemoveProfile(player)
+	task.defer(BroadcastLeaderboard)
+end)
+
+game:BindToClose(function()
+	DataManager.SaveAll(Players)
+end)
+
+BettaManager.StartCareLoop(Players, function(player: Player, profile)
+	TankManager.UpdatePlayerTank(player, profile)
+end)
+
+BettaManager.StartBreedingTickLoop(Players, function(player: Player, profile)
+	TankManager.UpdatePlayerTank(player, profile)
+	SendNotify(player, "ลูกปลากัดในตู้เพาะพันธุ์ฟักแล้ว! กด [E] ที่ตู้เพาะพันธุ์หรือเปิดแท็บเพาะพันธุ์เพื่อรับลูกปลา", false)
+end)
+
+DataManager.StartAutoSaveLoop(Players)
+
+Remotes.RequestSync.OnServerEvent:Connect(function(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		profile = DataManager.LoadProfile(player)
+		TankManager.AssignTank(player, profile)
+	else
+		DataManager.SyncClient(player)
+		TankManager.UpdatePlayerTank(player, profile)
+	end
+	JarToolManager.GiveOrUpdateJar(player, profile)
+	BroadcastLeaderboard()
+end)
+
+Remotes.FeedBetta.OnServerEvent:Connect(function(player: Player, bettaId, foodKey)
+	if bettaId ~= nil and typeof(bettaId) ~= "string" then
+		return
+	end
+	if foodKey ~= nil and typeof(foodKey) ~= "string" then
+		return
+	end
+	HandleFeedRequest(player, bettaId, foodKey)
+end)
+
+Remotes.UseItem.OnServerEvent:Connect(function(player: Player, bettaId, itemKey)
+	if bettaId ~= nil and typeof(bettaId) ~= "string" then
+		return
+	end
+	if typeof(itemKey) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.UseItem(player, bettaId, itemKey)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.BuyItem.OnServerEvent:Connect(function(player: Player, itemKey, quantity)
+	if typeof(itemKey) ~= "string" then
+		return
+	end
+	if quantity ~= nil and typeof(quantity) ~= "number" then
+		return
+	end
+	local ok, msg = BettaManager.BuyItem(player, itemKey, quantity)
+	SendNotify(player, msg, not ok)
+end)
+
+Remotes.EquipBetta.OnServerEvent:Connect(function(player: Player, bettaId)
+	if typeof(bettaId) ~= "string" then
+		return
+	end
+	HandleEquipRequest(player, bettaId)
+end)
+
+Remotes.ScoopBetta.OnServerEvent:Connect(function(player: Player, bettaId)
+	if bettaId ~= nil and typeof(bettaId) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.ScoopBetta(player, bettaId)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+		JarToolManager.EquipJarInHand(player)
+	end
+end)
+
+Remotes.ReturnBetta.OnServerEvent:Connect(function(player: Player)
+	local ok, msg = BettaManager.ReturnBettaToTank(player)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+		JarToolManager.UnequipJar(player)
+	end
+end)
+
+Remotes.BuyBetta.OnServerEvent:Connect(function(player: Player, speciesKey, customName)
+	if typeof(speciesKey) ~= "string" then
+		return
+	end
+	if customName ~= nil and typeof(customName) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.BuyBetta(player, speciesKey, customName)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.GrantTestResources.OnServerEvent:Connect(function(player: Player)
+	HandleGrantTest(player)
+end)
+
+Remotes.EquipJar.OnServerEvent:Connect(function(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if profile then
+		JarToolManager.GiveOrUpdateJar(player, profile)
+		JarToolManager.EquipJarInHand(player)
+		local msg = profile.CarriedBettaId
+			and "ถือโหลปลากัดพกพาแล้ว! เดินไปปล่อยมุมแดง/น้ำเงิน หรือกด [J] ใส่กลับฟาร์ม"
+			or "ถือโหลพกพา (ว่าง) แล้ว! เดินไปที่ฟาร์มกด [R] หรือกด [J] เพื่อตักปลากัดใส่โหล"
+		SendNotify(player, msg, false)
+	end
+end)
+
+Remotes.EnterStadiumCorner.OnServerEvent:Connect(function(player: Player, side, summonAi, matchConfig)
+	if typeof(side) ~= "string" then
+		return
+	end
+	local ok, msg = CombatManager.EnterCorner(player, side, summonAi == true, matchConfig)
+	if msg then
+		SendNotify(player, msg, not ok)
+	end
+end)
+
+Remotes.StartExhibition.OnServerEvent:Connect(function(player: Player, matchConfig)
+	local ok, err = CombatManager.StartExhibitionMatch(player, matchConfig)
+	if not ok and err then
+		SendNotify(player, err, true)
+	end
+end)
+
+Remotes.CleanTank.OnServerEvent:Connect(function(player: Player, bettaId)
+	if bettaId ~= nil and typeof(bettaId) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.CleanTank(player, bettaId)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.RollGacha.OnServerEvent:Connect(function(player: Player, currencyType)
+	if currencyType ~= nil and typeof(currencyType) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.RollGacha(player, currencyType)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.BreedBettas.OnServerEvent:Connect(function(player: Player, parent1Id, parent2Id)
+	if typeof(parent1Id) ~= "string" or typeof(parent2Id) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.StartBreeding(player, parent1Id, parent2Id)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.CollectBreeding.OnServerEvent:Connect(function(player: Player)
+	local ok, msg = BettaManager.CollectBreeding(player)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.CancelBreeding.OnServerEvent:Connect(function(player: Player)
+	local ok, msg = BettaManager.CancelBreeding(player)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.TrainBetta.OnServerEvent:Connect(function(player: Player, bettaId, mode, scoreTier)
+	if bettaId ~= nil and typeof(bettaId) ~= "string" then
+		return
+	end
+	if mode ~= nil and typeof(mode) ~= "string" then
+		return
+	end
+	if scoreTier ~= nil and typeof(scoreTier) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.TrainBetta(player, bettaId, mode, scoreTier)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.BuyFarmUpgrade.OnServerEvent:Connect(function(player: Player, upgradeKey)
+	if typeof(upgradeKey) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.BuyFarmUpgrade(player, upgradeKey)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+	end
+end)
+
+Remotes.ClaimQuest.OnServerEvent:Connect(function(player: Player, questKey)
+	if typeof(questKey) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.ClaimQuest(player, questKey)
+	SendNotify(player, msg, not ok)
+end)
+
+Remotes.SellOrTradeBetta.OnServerEvent:Connect(function(player: Player, action, bettaId, targetUserId)
+	if typeof(action) ~= "string" or typeof(bettaId) ~= "string" then
+		return
+	end
+	if action == "Sell" then
+		local ok, msg = BettaManager.SellBetta(player, bettaId)
+		SendNotify(player, msg, not ok)
+		if ok then
+			SyncPlayerWorld(player)
+		end
+	elseif action == "Gift" and typeof(targetUserId) == "number" then
+		local ok, msg, receiver = BettaManager.GiftBetta(player, targetUserId, bettaId)
+		SendNotify(player, msg, not ok)
+		if ok then
+			SyncPlayerWorld(player)
+			if receiver then
+				SyncPlayerWorld(receiver)
+				SendNotify(receiver, string.format("คุณได้รับปลากัดจาก %s! ตรวจสอบในฟาร์มของคุณเลย", player.DisplayName), false)
+			end
+		end
+	end
+end)
+
+Remotes.TeleportZone.OnServerEvent:Connect(function(player: Player, zoneName)
+	if typeof(zoneName) ~= "string" then
+		return
+	end
+	if CombatManager.IsInMatch(player) then
+		SendNotify(player, "ไม่สามารถวาร์ประหว่างกำลังต่อสู้ได้", true)
+		return
+	end
+	local targetCF = (zoneName == "Farm" or zoneName == "Tanks") and TankManager.GetPlayerFarmWarpCFrame(player) or ZONE_TELEPORTS[zoneName]
+	if not targetCF then
+		return
+	end
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		character:PivotTo(targetCF)
+	end
+end)
+
+Remotes.RequestDuel.OnServerEvent:Connect(function(player: Player, mode, matchConfig)
+	if mode ~= nil and typeof(mode) ~= "string" then
+		return
+	end
+	HandleDuelRequest(player, mode, matchConfig)
+end)
+
+Remotes.UseSkill.OnServerEvent:Connect(function(player: Player, skillKey)
+	if typeof(skillKey) ~= "string" then
+		return
+	end
+	CombatManager.UseSkill(player, skillKey)
+end)
+
+Remotes.SpinLuckyWheel.OnServerEvent:Connect(function(player: Player)
+	local ok, msg, result = BettaManager.SpinLuckyWheel(player)
+	if ok and result then
+		SyncPlayerWorld(player)
+		Remotes.SpinLuckyWheel:FireClient(player, result)
+	else
+		SendNotify(player, msg, true)
+	end
+end)

@@ -1,0 +1,7 @@
+# Ignore generated binaries
+*.rbxlx
+# OS files
+Thumbs.db
+Desktop.ini
+# Logs
+*.log

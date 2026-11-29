@@ -1,0 +1,69 @@
+{
+  "name": "BettaGame_MVP",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$className": "Workspace",
+      "Tanks": {
+        "$className": "Folder"
+      },
+      "CombatArena": {
+        "$className": "Folder"
+      },
+      "WorldDecor": {
+        "$className": "Folder"
+      },
+      "TestClients": {
+        "$className": "Folder"
+      }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Remotes": {
+        "$className": "Folder",
+        "FeedBetta": { "$className": "RemoteEvent" },
+        "RequestDuel": { "$className": "RemoteEvent" },
+        "UseSkill": { "$className": "RemoteEvent" },
+        "UpdatePlayerData": { "$className": "RemoteEvent" },
+        "CombatEvent": { "$className": "RemoteEvent" },
+        "EquipBetta": { "$className": "RemoteEvent" },
+        "BuyBetta": { "$className": "RemoteEvent" },
+        "Notify": { "$className": "RemoteEvent" },
+        "RequestSync": { "$className": "RemoteEvent" },
+        "UseItem": { "$className": "RemoteEvent" },
+        "BuyItem": { "$className": "RemoteEvent" },
+        "GrantTestResources": { "$className": "RemoteEvent" },
+        "OpenShopUI": { "$className": "RemoteEvent" },
+        "EquipJar": { "$className": "RemoteEvent" },
+        "EnterStadiumCorner": { "$className": "RemoteEvent" },
+        "StartExhibition": { "$className": "RemoteEvent" },
+        "TeleportZone": { "$className": "RemoteEvent" },
+        "CleanTank": { "$className": "RemoteEvent" },
+        "RollGacha": { "$className": "RemoteEvent" },
+        "BreedBettas": { "$className": "RemoteEvent" },
+        "ScoopBetta": { "$className": "RemoteEvent" },
+        "ReturnBetta": { "$className": "RemoteEvent" },
+        "CollectBreeding": { "$className": "RemoteEvent" },
+        "CancelBreeding": { "$className": "RemoteEvent" },
+        "TrainBetta": { "$className": "RemoteEvent" },
+        "BuyFarmUpgrade": { "$className": "RemoteEvent" },
+        "ClaimQuest": { "$className": "RemoteEvent" },
+        "SellOrTradeBetta": { "$className": "RemoteEvent" },
+        "SpinLuckyWheel": { "$className": "RemoteEvent" },
+        "UpdateLeaderboard": { "$className": "RemoteEvent" }
+      },
+      "Shared": {
+        "$path": "src/ReplicatedStorage/Shared"
+      }
+    },
+    "ServerScriptService": {
+      "$path": "src/ServerScriptService"
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$path": "src/StarterPlayer/StarterPlayerScripts"
+      }
+    }
+  }
+}
