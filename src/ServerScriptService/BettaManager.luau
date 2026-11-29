@@ -124,8 +124,10 @@ function BettaManager.FeedBetta(player: Player, bettaId: string?, foodKey: strin
 
 	BettaManager.IncrementQuest(profile, "Feed3", 1)
 	local feedExp = food.ExpGain
-	if profile.SkillTree and profile.SkillTree.FeedMaster then
-		feedExp = math.round(feedExp * 1.25)
+	local fmLv = BettaConfig.GetSkillLevel(profile.SkillTree, "FeedMaster")
+	local fmCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.FeedMaster
+	if fmLv > 0 and fmCfg and fmCfg.BonusValues and fmCfg.BonusValues[fmLv] then
+		feedExp = math.round(feedExp * (1 + fmCfg.BonusValues[fmLv]))
 	end
 	local leveledUp, newLevel = BettaManager.AddExp(betta, feedExp, profile)
 	DataManager.SyncClient(player)
@@ -339,6 +341,8 @@ function BettaManager.BuyBetta(player: Player, speciesKey: string, customName: s
 	local newBetta = DataManager.CreateNewBetta(speciesKey, sanitizedName)
 	profile.Bettas[newBetta.Id] = newBetta
 	profile.EquippedBettaId = newBetta.Id
+	profile.DiscoveredSpecies = profile.DiscoveredSpecies or {}
+	profile.DiscoveredSpecies[speciesKey] = true
 	DataManager.SyncClient(player)
 
 	return true, "ซื้อ " .. newBetta.Name .. " สำเร็จและนำลงฟาร์มแล้ว!", newBetta
@@ -463,7 +467,9 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 		end
 		ArcadeCooldowns[player.UserId] = nowClk
 
-		local pondMult = (profile.SkillTree and profile.SkillTree.PondMaster) and 1.30 or 1.0
+		local pmLv = BettaConfig.GetSkillLevel(profile.SkillTree, "PondMaster")
+		local pmCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.PondMaster
+		local pondMult = 1.0 + ((pmLv > 0 and pmCfg and pmCfg.BonusValues and pmCfg.BonusValues[pmLv]) or 0)
 		if mode == "NetCatch" then
 			local coinGain = math.round(((tier == "Perfect") and 240 or ((tier == "Great") and 150 or 90)) * pondMult)
 			local pointGain = math.round(((tier == "Perfect") and 50 or ((tier == "Great") and 30 or 15)) * pondMult)
@@ -550,7 +556,9 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 	betta.Care.Mood = math.clamp((betta.Care.Mood or 80) + moodGain, 0, 100)
 	betta.Care.LastUpdated = now
 
-	local proExtra = (profile.SkillTree and profile.SkillTree.TrainerPro) and 1 or 0
+	local tpLv = BettaConfig.GetSkillLevel(profile.SkillTree, "TrainerPro")
+	local tpCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.TrainerPro
+	local proExtra = (tpLv > 0 and tpCfg and tpCfg.BonusValues and tpCfg.BonusValues[tpLv]) or 0
 	local bonusLabel
 	local modeName
 	if resolvedMode == "Current" then
@@ -621,8 +629,10 @@ function BettaManager.RollGacha(player: Player, currencyType: string?)
 
 	local rarityKey = PickWeightedRarity()
 	local speciesKey = BettaConfig.SpeciesOrder[math.random(1, #BettaConfig.SpeciesOrder)]
-	if (rarityKey == "Legendary" or rarityKey == "Mythic") and math.random() < 0.55 then
-		speciesKey = (math.random() < 0.5) and "KoiGalaxy" or "Giant"
+	if rarityKey == "Mythic" then
+		speciesKey = "DragonScale"
+	elseif rarityKey == "Legendary" and math.random() < 0.60 then
+		speciesKey = (math.random() < 0.55) and "KoiGalaxy" or "DoubleTail"
 	end
 
 	local spec = BettaConfig.Species[speciesKey]
@@ -633,9 +643,11 @@ function BettaManager.RollGacha(player: Player, currencyType: string?)
 
 	profile.Bettas[newBetta.Id] = newBetta
 	profile.EquippedBettaId = newBetta.Id
+	profile.DiscoveredSpecies = profile.DiscoveredSpecies or {}
+	profile.DiscoveredSpecies[speciesKey] = true
 	DataManager.SyncClient(player)
 
-	local msg = string.format("สุ่มได้ [%s] %s!", rarityInfo and rarityInfo.Name or rarityKey, newBetta.Name)
+	local msg = string.format("สุ่มได้ [%s] %s!", rarityInfo and rarityInfo.ThaiName or rarityKey, newBetta.Name)
 	return true, msg, newBetta
 end
 
@@ -729,20 +741,24 @@ function BettaManager.CollectBreeding(player: Player)
 		childColor = { R = math.round(c.R * 255), G = math.round(c.G * 255), B = math.round(c.B * 255) }
 	end
 
+	local gbLv = BettaConfig.GetSkillLevel(profile.SkillTree, "GrandBreeder")
+	local gbCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.GrandBreeder
+	local hasGrandBreeder = (gbLv > 0)
+
 	local childSpecies = (math.random() < 0.5) and p1.Species or p2.Species
-	if p1.Species ~= p2.Species and math.random() < 0.15 then
-		childSpecies = "KoiGalaxy"
+	if p1.Species ~= p2.Species and math.random() < (0.15 + gbLv * 0.08) then
+		local rarePool = { "DoubleTail", "KoiGalaxy", "DragonScale" }
+		childSpecies = rarePool[math.random(1, #rarePool)]
 	end
 
-	local hasGrandBreeder = (profile.SkillTree and profile.SkillTree.GrandBreeder == true)
 	local rIndex1 = table.find(BettaConfig.RarityOrder, p1.Rarity or "Common") or 1
 	local rIndex2 = table.find(BettaConfig.RarityOrder, p2.Rarity or "Common") or 1
 	local maxIdx = math.max(rIndex1, rIndex2)
 	local childRarityIdx = math.max(1, math.floor((rIndex1 + rIndex2) / 2))
-	if math.random() < (hasGrandBreeder and 0.68 or 0.45) then
+	if math.random() < (hasGrandBreeder and (0.55 + gbLv * 0.10) or 0.45) then
 		childRarityIdx = maxIdx
 	end
-	if math.random() < (hasGrandBreeder and 0.36 or 0.18) then
+	if math.random() < (hasGrandBreeder and (0.24 + gbLv * 0.08) or 0.18) then
 		childRarityIdx = math.min(#BettaConfig.RarityOrder, maxIdx + 1)
 	end
 	local childRarity = BettaConfig.RarityOrder[childRarityIdx] or "Common"
@@ -752,7 +768,7 @@ function BettaManager.CollectBreeding(player: Player)
 	local childName = "ลูกผสม-" .. SafeUtf8Sub(p1.Name, 5) .. "x" .. SafeUtf8Sub(p2.Name, 5)
 	local child = DataManager.CreateNewBetta(childSpecies, childName, childColor, 1, childRarity, childPassive)
 
-	local breedStatMult = hasGrandBreeder and 1.10 or 1.0
+	local breedStatMult = 1.0 + ((gbLv > 0 and gbCfg and gbCfg.BonusValues and gbCfg.BonusValues[gbLv]) or 0)
 	local heaterHp = (profile.FarmUpgrades and profile.FarmUpgrades.HasHeater) and 8 or 0
 	local heaterAtk = (profile.FarmUpgrades and profile.FarmUpgrades.HasHeater) and 2 or 0
 	child.Stats.HP = math.round((math.max(child.Stats.HP, math.round((p1.Stats.HP + p2.Stats.HP) * 0.42 + child.Stats.HP * 0.25)) + heaterHp) * breedStatMult)
@@ -775,6 +791,8 @@ function BettaManager.CollectBreeding(player: Player)
 	profile.Breeding = { Status = "Idle", Parent1Id = nil, Parent2Id = nil, StartedAt = 0, HatchAt = 0 }
 	profile.Bettas[child.Id] = child
 	profile.EquippedBettaId = child.Id
+	profile.DiscoveredSpecies = profile.DiscoveredSpecies or {}
+	profile.DiscoveredSpecies[child.Species] = true
 	BettaManager.IncrementQuest(profile, "Breed1", 1)
 	DataManager.SyncClient(player)
 
@@ -984,6 +1002,10 @@ function BettaManager.GiftBetta(sender: Player, targetUserId: number, bettaId: s
 	end
 
 	targetProfile.Bettas[bettaId] = betta
+	targetProfile.DiscoveredSpecies = targetProfile.DiscoveredSpecies or {}
+	if betta.Species then
+		targetProfile.DiscoveredSpecies[betta.Species] = true
+	end
 	DataManager.SyncClient(sender)
 	DataManager.SyncClient(targetPlayer)
 	return true, string.format("ส่งปลากัด %s ให้ %s สำเร็จ!", betta.Name, targetPlayer.DisplayName), targetPlayer
@@ -1189,19 +1211,21 @@ function BettaManager.UnlockSkillNode(player: Player, nodeKey: string)
 	end
 
 	profile.SkillTree = profile.SkillTree or {}
-	if profile.SkillTree[nodeKey] then
-		return false, "คุณปลดล็อกพรสวรรค์นี้ไปแล้ว!"
+	local curLv = BettaConfig.GetSkillLevel(profile.SkillTree, nodeKey)
+	local maxLv = nodeCfg.MaxLevel or 3
+	if curLv >= maxLv then
+		return false, string.format("สกิล '%s' อัปเกรดถึงระดับสูงสุดแล้ว (Lv.%d/%d)!", nodeCfg.Name, curLv, maxLv)
 	end
 
-	if nodeCfg.Requires and not profile.SkillTree[nodeCfg.Requires] then
+	if nodeCfg.Requires and BettaConfig.GetSkillLevel(profile.SkillTree, nodeCfg.Requires) < 1 then
 		local reqCfg = BettaConfig.SkillTree[nodeCfg.Requires]
-		return false, string.format("ต้องปลดล็อก '%s' ก่อนนะ!", reqCfg and reqCfg.Name or nodeCfg.Requires)
+		return false, string.format("ต้องปลดล็อก '%s' อย่างน้อย Lv.1 ก่อนนะ!", reqCfg and reqCfg.Name or nodeCfg.Requires)
 	end
 
 	if nodeCfg.RequiresAny then
 		local hasAny = false
 		for _, reqKey in ipairs(nodeCfg.RequiresAny) do
-			if profile.SkillTree[reqKey] then
+			if BettaConfig.GetSkillLevel(profile.SkillTree, reqKey) >= 1 then
 				hasAny = true
 				break
 			end
@@ -1211,15 +1235,163 @@ function BettaManager.UnlockSkillNode(player: Player, nodeKey: string)
 		end
 	end
 
-	local cost = nodeCfg.CostPoints or 100
+	local nextLv = curLv + 1
+	local cost = (nodeCfg.Costs and nodeCfg.Costs[nextLv]) or nodeCfg.CostPoints or 100
 	if (profile.Points or 0) < cost then
-		return false, string.format("แต้มดาวไม่พอ! ต้องการ %d แต้มดาว", cost)
+		return false, string.format("แต้มดาวไม่พอ! ต้องการ %d แต้มดาว (ขาดอีก %d แต้ม)", cost, cost - (profile.Points or 0))
 	end
 
 	profile.Points -= cost
-	profile.SkillTree[nodeKey] = true
+	profile.SkillTree[nodeKey] = nextLv
 	DataManager.SyncClient(player)
-	return true, string.format("ปลดล็อกพรสวรรค์ [%s] สำเร็จ! (%s)", nodeCfg.Name, nodeCfg.ShortDesc)
+	local bonusTxt = (nodeCfg.BonusLabels and nodeCfg.BonusLabels[nextLv]) or nodeCfg.ShortDesc
+	return true, string.format("อัปเกรด [%s] เป็น Lv.%d/%d สำเร็จ! (%s)", nodeCfg.Name, nextLv, maxLv, bonusTxt)
+end
+
+function BettaManager.ClaimDailyReward(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "ไม่พบข้อมูลผู้เล่น"
+	end
+
+	profile.DailyLogin = profile.DailyLogin or { CurrentDay = 1, NextClaimAt = 0, TotalClaimed = 0 }
+	local dl = profile.DailyLogin
+	local now = os.time()
+	if now < (dl.NextClaimAt or 0) then
+		local rem = (dl.NextClaimAt or now) - now
+		local hrs = math.floor(rem / 3600)
+		local mins = math.floor((rem % 3600) / 60)
+		return false, string.format("รับรางวัลวันนี้ไปแล้ว! รับวันถัดไปได้ในอีก %d ชม. %d นาที", hrs, mins)
+	end
+
+	local dayIdx = math.clamp(dl.CurrentDay or 1, 1, 7)
+	local rewardCfg = BettaConfig.DailyRewards and BettaConfig.DailyRewards[dayIdx]
+	if not rewardCfg then
+		return false, "ไม่พบตารางรางวัลรายวัน"
+	end
+
+	if rewardCfg.Coins then
+		profile.Coins += rewardCfg.Coins
+	end
+	if rewardCfg.Points then
+		profile.Points += rewardCfg.Points
+	end
+	if rewardCfg.ItemKey and rewardCfg.ItemQty then
+		profile.Items = profile.Items or {}
+		profile.Items[rewardCfg.ItemKey] = (profile.Items[rewardCfg.ItemKey] or 0) + rewardCfg.ItemQty
+	end
+
+	local hatchedRareBetta = nil
+	if rewardCfg.RareEgg then
+		local maxCap = DataManager.GetMaxBettas(profile)
+		if CountBettas(profile.Bettas) < maxCap then
+			local rarePool = { "Rare", "Epic", "Legendary", "Mythic" }
+			local rRoll = math.random(1, 100)
+			local chosenRarity = (rRoll <= 45) and rarePool[1] or ((rRoll <= 78) and rarePool[2] or ((rRoll <= 94) and rarePool[3] or rarePool[4]))
+			local specPool = { "Crowntail", "DoubleTail", "KoiGalaxy", "DragonScale" }
+			local chosenSpecies = specPool[math.random(1, #specPool)]
+			local spec = BettaConfig.Species[chosenSpecies]
+			hatchedRareBetta = DataManager.CreateNewBetta(chosenSpecies, "ของขวัญวันที่7 " .. (spec and spec.Name or chosenSpecies), nil, 1, chosenRarity)
+			profile.Bettas[hatchedRareBetta.Id] = hatchedRareBetta
+			profile.EquippedBettaId = hatchedRareBetta.Id
+			profile.DiscoveredSpecies = profile.DiscoveredSpecies or {}
+			profile.DiscoveredSpecies[chosenSpecies] = true
+		else
+			profile.Points += 350
+		end
+	end
+
+	dl.TotalClaimed = (dl.TotalClaimed or 0) + 1
+	dl.CurrentDay = (dayIdx % 7) + 1
+	dl.NextClaimAt = now + 72000 -- 20 hours cooldown
+
+	DataManager.SyncClient(player)
+	local msg = string.format("เช็กชื่อ %s สำเร็จ! รับ %s (%s)", rewardCfg.Title, rewardCfg.RewardName, rewardCfg.AmountText)
+	return true, msg, hatchedRareBetta
+end
+
+function BettaManager.ClaimIndexReward(player: Player, speciesKey: string)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "ไม่พบข้อมูลผู้เล่น"
+	end
+	local spec = BettaConfig.Species and BettaConfig.Species[speciesKey]
+	if not spec then
+		return false, "ไม่พบสายพันธุ์ที่เลือก"
+	end
+	profile.DiscoveredSpecies = profile.DiscoveredSpecies or {}
+	profile.ClaimedIndexRewards = profile.ClaimedIndexRewards or {}
+	if not profile.DiscoveredSpecies[speciesKey] then
+		return false, "คุณยังไม่เคยค้นพบสายพันธุ์นี้! ลองสุ่มไข่หรือเพาะพันธุ์ดูนะ"
+	end
+	if profile.ClaimedIndexRewards[speciesKey] then
+		return false, "รับโบนัสสะสมของสายพันธุ์นี้ไปแล้ว"
+	end
+
+	local rewardPts = spec.IndexReward or 50
+	profile.ClaimedIndexRewards[speciesKey] = true
+	profile.Points += rewardPts
+	DataManager.SyncClient(player)
+	return true, string.format("รับโบนัสสมุดสายพันธุ์ [%s] สำเร็จ! +%d แต้มดาว", spec.Name, rewardPts)
+end
+
+function BettaManager.RedeemPromoCode(player: Player, rawCode: string)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "ไม่พบข้อมูลผู้เล่น", "Error"
+	end
+
+	local cleaned = string.upper(string.gsub(rawCode or "", "%s+", ""))
+	if cleaned == "" then
+		return false, "กรุณาพิมพ์รหัสโค้ดของขวัญก่อนกดแลก", "Empty"
+	end
+
+	local cfg = BettaConfig.PromoCodes and BettaConfig.PromoCodes[cleaned]
+	if not cfg then
+		return false, string.format("โค้ด '%s' ไม่ถูกต้อง กรุณาตรวจสอบตัวสะกดแล้วลองใหม่", cleaned), "Invalid"
+	end
+	if cfg.Expired then
+		return false, string.format("โค้ด '%s' หมดอายุแล้ว", cleaned), "Expired"
+	end
+
+	profile.RedeemedCodes = profile.RedeemedCodes or {}
+	if profile.RedeemedCodes[cleaned] then
+		return false, string.format("คุณเคยใช้โค้ด '%s' ไปแล้ว", cleaned), "Used"
+	end
+
+	profile.RedeemedCodes[cleaned] = true
+	if cfg.Coins then
+		profile.Coins += cfg.Coins
+	end
+	if cfg.Points then
+		profile.Points += cfg.Points
+	end
+	if cfg.ItemKey and cfg.ItemQty then
+		profile.Items = profile.Items or {}
+		profile.Items[cfg.ItemKey] = (profile.Items[cfg.ItemKey] or 0) + cfg.ItemQty
+	end
+
+	DataManager.SyncClient(player)
+	return true, string.format("แลกโค้ด '%s' สำเร็จ! ได้รับ %s", cleaned, cfg.RewardText or "ของขวัญพิเศษ"), "Success"
+end
+
+function BettaManager.SavePlayerSettings(player: Player, newSettings)
+	local profile = DataManager.GetProfile(player)
+	if not profile or typeof(newSettings) ~= "table" then
+		return false
+	end
+	profile.Settings = profile.Settings or { SoundVolume = 80, LowFX = false, ShowHelper = true }
+	if typeof(newSettings.SoundVolume) == "number" then
+		profile.Settings.SoundVolume = math.clamp(math.floor(newSettings.SoundVolume), 0, 100)
+	end
+	if typeof(newSettings.LowFX) == "boolean" then
+		profile.Settings.LowFX = newSettings.LowFX
+	end
+	if typeof(newSettings.ShowHelper) == "boolean" then
+		profile.Settings.ShowHelper = newSettings.ShowHelper
+	end
+	DataManager.SyncClient(player)
+	return true
 end
 
 function BettaManager.ClaimMayorGift(player: Player)

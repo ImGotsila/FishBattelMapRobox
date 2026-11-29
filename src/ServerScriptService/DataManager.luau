@@ -172,6 +172,25 @@ local function GetDefaultProfile()
 		OwnedTrails = {},
 		EquippedTrail = "",
 		SkillTree = {},
+		DailyLogin = {
+			CurrentDay = 1,
+			NextClaimAt = 0,
+			TotalClaimed = 0,
+		},
+		DiscoveredSpecies = {
+			Plakat = true,
+			Halfmoon = true,
+			Koi = true,
+			Giant = true,
+			KoiGalaxy = true,
+		},
+		ClaimedIndexRewards = {},
+		RedeemedCodes = {},
+		Settings = {
+			SoundVolume = 80,
+			LowFX = false,
+			ShowHelper = true,
+		},
 		LastMayorGiftAt = 0,
 		Items = table.clone(BettaConfig.StarterItems),
 		Bettas = {
@@ -324,7 +343,51 @@ local function ValidateAndMigrateProfile(profile)
 	end
 	if typeof(profile.SkillTree) ~= "table" then
 		profile.SkillTree = {}
+	else
+		for nKey, val in pairs(profile.SkillTree) do
+			if val == true then
+				profile.SkillTree[nKey] = 1
+			elseif typeof(val) == "number" then
+				local cfg = BettaConfig.SkillTree and BettaConfig.SkillTree[nKey]
+				local maxLv = (cfg and cfg.MaxLevel) or 3
+				profile.SkillTree[nKey] = math.clamp(math.floor(val), 0, maxLv)
+			else
+				profile.SkillTree[nKey] = nil
+			end
+		end
 	end
+
+	if typeof(profile.DailyLogin) ~= "table" then
+		profile.DailyLogin = { CurrentDay = 1, NextClaimAt = 0, TotalClaimed = 0 }
+	else
+		profile.DailyLogin.CurrentDay = math.clamp(math.floor(tonumber(profile.DailyLogin.CurrentDay) or 1), 1, 7)
+		profile.DailyLogin.NextClaimAt = math.max(0, math.floor(tonumber(profile.DailyLogin.NextClaimAt) or 0))
+		profile.DailyLogin.TotalClaimed = math.max(0, math.floor(tonumber(profile.DailyLogin.TotalClaimed) or 0))
+	end
+
+	if typeof(profile.DiscoveredSpecies) ~= "table" then
+		profile.DiscoveredSpecies = {}
+	end
+	for _, betta in pairs(profile.Bettas) do
+		if betta and betta.Species and BettaConfig.Species[betta.Species] then
+			profile.DiscoveredSpecies[betta.Species] = true
+		end
+	end
+
+	if typeof(profile.ClaimedIndexRewards) ~= "table" then
+		profile.ClaimedIndexRewards = {}
+	end
+	if typeof(profile.RedeemedCodes) ~= "table" then
+		profile.RedeemedCodes = {}
+	end
+	if typeof(profile.Settings) ~= "table" then
+		profile.Settings = { SoundVolume = 80, LowFX = false, ShowHelper = true }
+	else
+		profile.Settings.SoundVolume = math.clamp(math.floor(tonumber(profile.Settings.SoundVolume) or 80), 0, 100)
+		profile.Settings.LowFX = (profile.Settings.LowFX == true)
+		profile.Settings.ShowHelper = (profile.Settings.ShowHelper ~= false)
+	end
+
 	profile.LastMayorGiftAt = tonumber(profile.LastMayorGiftAt) or 0
 
 	return profile

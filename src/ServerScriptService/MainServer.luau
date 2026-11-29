@@ -44,6 +44,10 @@ local REMOTE_NAMES = {
 	"EquipTrail",
 	"UnlockSkillNode",
 	"SpawnVehicle",
+	"ClaimDailyReward",
+	"ClaimIndexReward",
+	"RedeemCode",
+	"SaveSettings",
 }
 
 local ZONE_TELEPORTS = {
@@ -533,10 +537,16 @@ Remotes.RollGacha.OnServerEvent:Connect(function(player: Player, currencyType)
 	if currencyType ~= nil and typeof(currencyType) ~= "string" then
 		return
 	end
-	local ok, msg = BettaManager.RollGacha(player, currencyType)
-	SendNotify(player, msg, not ok)
-	if ok then
+	local ok, msg, rolledFish = BettaManager.RollGacha(player, currencyType)
+	if ok and rolledFish then
 		SyncPlayerWorld(player)
+		Remotes.RollGacha:FireClient(player, {
+			RollId = tostring(os.clock()),
+			Fish = rolledFish,
+			Message = msg,
+		})
+	else
+		SendNotify(player, msg, true)
 	end
 end)
 
@@ -698,4 +708,47 @@ Remotes.SpawnVehicle.OnServerEvent:Connect(function(player: Player)
 	end
 	local ok, msg = WorldBuilder.SpawnPlayerCruiser(player)
 	SendNotify(player, msg, not ok)
+end)
+
+Remotes.ClaimDailyReward.OnServerEvent:Connect(function(player: Player)
+	local ok, msg, hatchedRareBetta = BettaManager.ClaimDailyReward(player)
+	SendNotify(player, msg, not ok)
+	if ok then
+		SyncPlayerWorld(player)
+		if hatchedRareBetta then
+			Remotes.RollGacha:FireClient(player, {
+				RollId = "day7_" .. tostring(os.clock()),
+				Fish = hatchedRareBetta,
+				Message = msg,
+			})
+		end
+	end
+end)
+
+Remotes.ClaimIndexReward.OnServerEvent:Connect(function(player: Player, speciesKey)
+	if typeof(speciesKey) ~= "string" then
+		return
+	end
+	local ok, msg = BettaManager.ClaimIndexReward(player, speciesKey)
+	SendNotify(player, msg, not ok)
+end)
+
+Remotes.RedeemCode.OnServerEvent:Connect(function(player: Player, rawCode)
+	if typeof(rawCode) ~= "string" then
+		return
+	end
+	local ok, msg, status = BettaManager.RedeemPromoCode(player, rawCode)
+	Remotes.RedeemCode:FireClient(player, {
+		Ok = ok,
+		Status = status,
+		Message = msg,
+		Code = rawCode,
+	})
+end)
+
+Remotes.SaveSettings.OnServerEvent:Connect(function(player: Player, newSettings)
+	if typeof(newSettings) ~= "table" then
+		return
+	end
+	BettaManager.SavePlayerSettings(player, newSettings)
 end)

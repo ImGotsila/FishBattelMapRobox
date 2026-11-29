@@ -591,12 +591,18 @@ local function CreateFighterState(slot, side: string)
 	local ownerProfile = slot.Player and DataManager.GetProfile(slot.Player)
 	local skillTree = ownerProfile and ownerProfile.SkillTree or nil
 	local passive = bettaData.Passive and BettaConfig.Passives and BettaConfig.Passives[bettaData.Passive]
-	local hpMult = ((passive and passive.HpMult) or 1.0) * ((skillTree and skillTree.DragonScales) and 1.15 or 1.0)
+	local dsLv = BettaConfig.GetSkillLevel(skillTree, "DragonScales")
+	local dsCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.DragonScales
+	local dsBonus = (dsLv > 0 and dsCfg and dsCfg.BonusValues and dsCfg.BonusValues[dsLv]) or 0
+	local hpMult = ((passive and passive.HpMult) or 1.0) * (1.0 + dsBonus)
 	local atkMult = (passive and passive.AtkMult) or 1.0
 	local defMult = (passive and passive.DefMult) or 1.0
 	local critAdd = (passive and passive.CritAdd) or 0.0
 	local enMult = (passive and passive.EnMult) or 1.0
-	local startEn = (skillTree and skillTree.ArenaFury) and 45 or 25
+	local afLv = BettaConfig.GetSkillLevel(skillTree, "ArenaFury")
+	local afCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.ArenaFury
+	local afExtra = (afLv > 0 and afCfg and afCfg.BonusValues and afCfg.BonusValues[afLv]) or 0
+	local startEn = math.min(100, 25 + afExtra)
 
 	local maxHP = math.max(10, math.round(bettaData.Stats.HP * hpMult))
 	return {
@@ -885,6 +891,8 @@ local function FinishMatch(match, winner, loser, reason: string?)
 		end
 		local isWin = (viewer == winner.Player)
 		return {
+			MatchId = match.Id,
+			IsBotMatch = isBotMatch,
 			IsSpectator = false,
 			WinnerName = winner.Betta.Name,
 			WinnerSide = winner.Side,

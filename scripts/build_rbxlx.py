@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Builds BettaGame_MVP.rbxlx from the Luau source files in src/ with Future Lighting & Atmosphere."""
 
+import csv
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+import generate_ui_assets
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
+CSV_PATH = ROOT / "UI_Asset_Map.csv"
 OUT_FILES = [
     ROOT / "BettaGame_MVP.rbxlx",
     ROOT / "BettaVillage_NEW.rbxlx",
@@ -17,6 +21,7 @@ OUT_FILES = [
     ROOT / "BettaVillage_v10.rbxlx",
     ROOT / "BettaVillage_v11.rbxlx",
     ROOT / "BettaVillage_v12.rbxlx",
+    ROOT / "BettaVillage_v13.rbxlx",
 ]
 
 REMOTES = [
@@ -53,6 +58,10 @@ REMOTES = [
     "EquipTrail",
     "UnlockSkillNode",
     "SpawnVehicle",
+    "ClaimDailyReward",
+    "ClaimIndexReward",
+    "RedeemCode",
+    "SaveSettings",
 ]
 
 
@@ -134,7 +143,48 @@ def make_script_item(refs: ReferentGen, cls: str, name: str, path: Path, indent:
     return item(refs, cls, name, props, indent=indent)
 
 
+def prop_content(name: str, url: str) -> str:
+    if not url:
+        return f'<Content name="{escape(name)}"><null></null></Content>'
+    return f'<Content name="{escape(name)}"><url>{escape(url)}</url></Content>'
+
+
+def make_ui_assets_folder(refs: ReferentGen) -> str:
+    decal_items: list[str] = []
+    if CSV_PATH.exists():
+        with CSV_PATH.open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                key = (row.get("asset_key") or "").strip()
+                if not key:
+                    continue
+                img_uri = (row.get("image_asset_uri") or "").strip()
+                anim_uri = (row.get("animation_asset_uri") or "").strip()
+                children: list[str] = []
+                if anim_uri or key.startswith("emote_"):
+                    children.append(
+                        item(
+                            refs,
+                            "Animation",
+                            "EmoteAnimation",
+                            [prop_content("AnimationId", anim_uri)],
+                            indent=4,
+                        )
+                    )
+                decal_items.append(
+                    item(
+                        refs,
+                        "Decal",
+                        key,
+                        [prop_content("Texture", img_uri)],
+                        children if children else None,
+                        indent=3,
+                    )
+                )
+    return item(refs, "Folder", "UIAssets", [], decal_items, indent=2)
+
+
 def main() -> None:
+    generate_ui_assets.main()
     refs = ReferentGen()
 
     # Workspace children
@@ -254,15 +304,18 @@ def main() -> None:
     # ReplicatedStorage
     remote_items = [item(refs, "RemoteEvent", r_name, [], indent=3) for r_name in REMOTES]
     remotes_folder = item(refs, "Folder", "Remotes", [], remote_items, indent=2)
+    ui_assets_folder = make_ui_assets_folder(refs)
 
     shared_dir = SRC / "ReplicatedStorage" / "Shared"
     shared_items = [
         make_script_item(refs, "ModuleScript", "BettaConfig", shared_dir / "BettaConfig.luau", indent=3),
         make_script_item(refs, "ModuleScript", "BettaModelBuilder", shared_dir / "BettaModelBuilder.luau", indent=3),
+        make_script_item(refs, "ModuleScript", "UIAssetPixels", shared_dir / "UIAssetPixels.luau", indent=3),
+        make_script_item(refs, "ModuleScript", "UIAssetMap", shared_dir / "UIAssetMap.luau", indent=3),
     ]
     shared_folder = item(refs, "Folder", "Shared", [], shared_items, indent=2)
 
-    rep_storage_item = item(refs, "ReplicatedStorage", "ReplicatedStorage", [], [remotes_folder, shared_folder], indent=1)
+    rep_storage_item = item(refs, "ReplicatedStorage", "ReplicatedStorage", [], [remotes_folder, ui_assets_folder, shared_folder], indent=1)
 
     # ServerScriptService
     sss_dir = SRC / "ServerScriptService"

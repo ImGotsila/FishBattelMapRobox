@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static validator for BettaGame_MVP Luau sources, Rojo config, and .rbxlx place file."""
 
+import csv
 import json
 import re
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
+CSV_PATH = ROOT / "UI_Asset_Map.csv"
 RBXLX_FILES = [
     ROOT / "BettaGame_MVP.rbxlx",
     ROOT / "BettaVillage_NEW.rbxlx",
@@ -20,12 +22,15 @@ RBXLX_FILES = [
     ROOT / "BettaVillage_v10.rbxlx",
     ROOT / "BettaVillage_v11.rbxlx",
     ROOT / "BettaVillage_v12.rbxlx",
+    ROOT / "BettaVillage_v13.rbxlx",
 ]
 ROJO_JSON = ROOT / "default.project.json"
 
 EXPECTED_SCRIPTS = {
     "BettaConfig": SRC / "ReplicatedStorage/Shared/BettaConfig.luau",
     "BettaModelBuilder": SRC / "ReplicatedStorage/Shared/BettaModelBuilder.luau",
+    "UIAssetPixels": SRC / "ReplicatedStorage/Shared/UIAssetPixels.luau",
+    "UIAssetMap": SRC / "ReplicatedStorage/Shared/UIAssetMap.luau",
     "DataManager": SRC / "ServerScriptService/DataManager.luau",
     "BettaManager": SRC / "ServerScriptService/BettaManager.luau",
     "WorldBuilder": SRC / "ServerScriptService/WorldBuilder.luau",
@@ -73,6 +78,10 @@ EXPECTED_REMOTES = {
     "EquipTrail",
     "UnlockSkillNode",
     "SpawnVehicle",
+    "ClaimDailyReward",
+    "ClaimIndexReward",
+    "RedeemCode",
+    "SaveSettings",
 }
 
 
@@ -266,6 +275,25 @@ def check_rbxlx(rbxlx_path: Path) -> list[str]:
     return errors
 
 
+def check_ui_assets() -> list[str]:
+    errors: list[str] = []
+    if not CSV_PATH.exists():
+        return ["Missing UI_Asset_Map.csv"]
+    ui_code = (SRC / "StarterPlayer/StarterPlayerScripts/BettaUI.luau").read_text(encoding="utf-8")
+    cfg_code = (SRC / "ReplicatedStorage/Shared/BettaConfig.luau").read_text(encoding="utf-8")
+    combined = ui_code + "\n" + cfg_code
+    with CSV_PATH.open("r", encoding="utf-8-sig", newline="") as f:
+        keys = [r["asset_key"].strip() for r in csv.DictReader(f) if r.get("asset_key")]
+    if len(keys) != 50:
+        errors.append(f"Expected 50 rows in UI_Asset_Map.csv, found {len(keys)}")
+    for k in keys:
+        if f'"{k}"' not in combined:
+            errors.append(f"UI asset_key '{k}' is never referenced in BettaUI.luau or BettaConfig.luau")
+        if not (ROOT / "ui_assets" / f"{k}.png").exists():
+            errors.append(f"Missing PNG file ui_assets/{k}.png")
+    return errors
+
+
 def main() -> int:
     all_errors: list[str] = []
 
@@ -273,6 +301,7 @@ def main() -> int:
         all_errors.extend(check_luau_file(name, path))
 
     all_errors.extend(check_rojo())
+    all_errors.extend(check_ui_assets())
     for rbxlx_path in RBXLX_FILES:
         all_errors.extend(check_rbxlx(rbxlx_path))
 

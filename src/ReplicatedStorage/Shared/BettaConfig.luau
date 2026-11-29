@@ -3,7 +3,7 @@
 
 local BettaConfig = {}
 
-BettaConfig.SpeciesOrder = { "Plakat", "Halfmoon", "Crowntail", "Koi", "Giant", "KoiGalaxy" }
+BettaConfig.SpeciesOrder = { "Plakat", "Halfmoon", "Crowntail", "Koi", "Giant", "DoubleTail", "KoiGalaxy", "DragonScale" }
 
 BettaConfig.RarityOrder = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic" }
 
@@ -90,6 +90,8 @@ BettaConfig.Species = {
 	Plakat = {
 		Name = "ปลากัดหม้อ (Plakat)",
 		Price = 100,
+		IndexReward = 40,
+		SignatureColor = { R = 228, G = 58, B = 72 },
 		DefaultRarity = "Common",
 		DefaultPassive = "IronScales",
 		Description = "สายพันธุ์ดั้งเดิม อึดทน สมดุลดี เหมาะกับมือใหม่",
@@ -100,6 +102,8 @@ BettaConfig.Species = {
 	Halfmoon = {
 		Name = "ฮาล์ฟมูน (Halfmoon)",
 		Price = 180,
+		IndexReward = 60,
+		SignatureColor = { R = 52, G = 168, B = 248 },
 		DefaultRarity = "Uncommon",
 		DefaultPassive = "SwiftCurrent",
 		Description = "หางพัดสวยงาม พลังฟื้นตัวและความเร็วสูง",
@@ -110,6 +114,8 @@ BettaConfig.Species = {
 	Crowntail = {
 		Name = "คราวน์เทล (Crowntail)",
 		Price = 220,
+		IndexReward = 90,
+		SignatureColor = { R = 64, G = 218, B = 152 },
 		DefaultRarity = "Rare",
 		DefaultPassive = "CrimsonFury",
 		Description = "ครีบหนามแหลมคม โจมตีรุนแรงและคริติคอลสูง",
@@ -120,6 +126,8 @@ BettaConfig.Species = {
 	Koi = {
 		Name = "ปลากัดลายคาร์พ (Koi)",
 		Price = 240,
+		IndexReward = 90,
+		SignatureColor = { R = 246, G = 118, B = 48 },
 		DefaultRarity = "Rare",
 		DefaultPassive = "LuckyScales",
 		Description = "ลวดลายแฟนซีสามสี คล่องตัวและสมดุลในการโจมตี",
@@ -130,6 +138,8 @@ BettaConfig.Species = {
 	Giant = {
 		Name = "ปลากัดยักษ์ (Giant)",
 		Price = 280,
+		IndexReward = 120,
+		SignatureColor = { R = 98, G = 116, B = 238 },
 		DefaultRarity = "Epic",
 		DefaultPassive = "TitanBlood",
 		Description = "ลำตัวใหญ่ทรงพลัง พลังชีวิตและพลังป้องกันสูง",
@@ -137,15 +147,41 @@ BettaConfig.Species = {
 		BaseStats = { HP = 155, ATK = 21, DEF = 15, SPD = 12, CRIT = 0.12 },
 		DefaultSkills = { "Bite", "Flare" },
 	},
+	DoubleTail = {
+		Name = "ปลากัดสองหาง (Double Tail)",
+		Price = 320,
+		IndexReward = 150,
+		SignatureColor = { R = 238, G = 88, B = 198 },
+		DefaultRarity = "Epic",
+		DefaultPassive = "SwiftCurrent",
+		Description = "ครีบหางคู่พริ้วไหวดั่งแพรไหม ฟื้นพลังงานไวและหลบหลีกเก่ง",
+		TailStyle = "Fan",
+		BaseStats = { HP = 128, ATK = 20, DEF = 13, SPD = 19, CRIT = 0.18 },
+		DefaultSkills = { "TailWhip", "BubbleShield" },
+	},
 	KoiGalaxy = {
 		Name = "ปลากัดกาแล็กซี่ (Koi Galaxy)",
 		Price = 350,
+		IndexReward = 180,
+		SignatureColor = { R = 148, G = 78, B = 252 },
 		DefaultRarity = "Legendary",
 		DefaultPassive = "CosmicAura",
 		Description = "ลายเกล็ดประกายมุกสุดหายาก พลังโจมตีและสปีดระดับแชมป์",
 		TailStyle = "Galaxy",
 		BaseStats = { HP = 130, ATK = 22, DEF = 12, SPD = 17, CRIT = 0.22 },
 		DefaultSkills = { "TailWhip", "Flare" },
+	},
+	DragonScale = {
+		Name = "ปลากัดเกล็ดมังกรทอง (Golden Dragon)",
+		Price = 480,
+		IndexReward = 250,
+		SignatureColor = { R = 255, G = 202, B = 52 },
+		DefaultRarity = "Mythic",
+		DefaultPassive = "CosmicAura",
+		Description = "สุดยอดสายพันธุ์เกล็ดทองคำหุ้มเกราะ พลังโจมตีและคริติคอลสูงสุดในหมู่บ้าน",
+		TailStyle = "Galaxy",
+		BaseStats = { HP = 148, ATK = 24, DEF = 15, SPD = 20, CRIT = 0.24 },
+		DefaultSkills = { "Bite", "TailWhip" },
 	},
 }
 
@@ -561,72 +597,156 @@ BettaConfig.SkillTreeOrder = { "FeedMaster", "PondMaster", "TrainerPro", "ArenaF
 BettaConfig.SkillTree = {
 	FeedMaster = {
 		Name = "มือทองนักป้อน",
-		ShortDesc = "EXP อาหาร +25%",
-		Description = "ป้อนอาหารทุกชนิดให้ปลากัดได้รับ EXP เพิ่มขึ้น +25% ถาวร",
+		IconKey = "skill_feed_master",
+		ShortDesc = "EXP อาหารเพิ่มตามระดับ",
+		Description = "ป้อนอาหารทุกชนิดให้ปลากัดได้รับ EXP เพิ่มขึ้นถาวรตามระดับสกิล",
+		MaxLevel = 3,
 		CostPoints = 100,
-		Col = 1,
+		Costs = { 100, 180, 280 },
+		BonusValues = { 0.20, 0.35, 0.50 },
+		BonusLabels = { "EXP อาหาร +20%", "EXP อาหาร +35%", "EXP อาหาร +50%" },
+		Col = 2,
 		Row = 2,
 		AccentRGB = { 72, 218, 138 },
 	},
 	PondMaster = {
-		Name = "เซียนช้อนปลาทุ่งนา",
-		ShortDesc = "เงินมินิเกม +30%",
-		Description = "รับเหรียญและแต้มดาวจากมินิเกมช้อนปลา & จับคู่เพิ่มขึ้น +30%",
+		Name = "เซียนช้อนปลาริมบึง",
+		IconKey = "skill_pond_master",
+		ShortDesc = "เงินและแต้มมินิเกมเพิ่ม",
+		Description = "รับเหรียญและแต้มดาวจากมินิเกมช้อนปลา & จับคู่เพิ่มขึ้นตามระดับสกิล",
+		MaxLevel = 3,
 		CostPoints = 150,
+		Costs = { 150, 250, 380 },
+		BonusValues = { 0.25, 0.45, 0.65 },
+		BonusLabels = { "รางวัลมินิเกม +25%", "รางวัลมินิเกม +45%", "รางวัลมินิเกม +65%" },
 		Requires = "FeedMaster",
-		Col = 2,
+		Col = 3,
 		Row = 1,
 		AccentRGB = { 58, 198, 245 },
 	},
 	TrainerPro = {
-		Name = "ครูฝึกปลากัดเอก",
-		ShortDesc = "ฝึกสเตตัส +1 พิเศษ",
-		Description = "เมื่อฝึกซ้อมปลากัดสำเร็จ รับโบนัสสเตตัสหลักเพิ่มพิเศษอีก +1 ทุกครั้ง",
+		Name = "ครูฝึกจอมอึด",
+		IconKey = "skill_trainer_pro",
+		ShortDesc = "ฝึกได้สเตตัสโบนัสเพิ่ม",
+		Description = "เมื่อฝึกซ้อมปลากัดสำเร็จ รับโบนัสสเตตัสหลักเพิ่มพิเศษทุกครั้ง",
+		MaxLevel = 3,
 		CostPoints = 150,
+		Costs = { 150, 250, 380 },
+		BonusValues = { 1, 2, 3 },
+		BonusLabels = { "สเตตัสฝึกซ้อม +1", "สเตตัสฝึกซ้อม +2", "สเตตัสฝึกซ้อม +3" },
 		Requires = "FeedMaster",
-		Col = 2,
+		Col = 3,
 		Row = 3,
 		AccentRGB = { 242, 146, 58 },
 	},
 	ArenaFury = {
 		Name = "จิตวิญญาณนักสู้",
-		ShortDesc = "เริ่มแข่ง +20 EN",
-		Description = "ปลากัดของคุณเริ่มยกแรกในสนามประลองด้วยพลังสกิล +20 EN (เป็น 45 EN!)",
+		IconKey = "skill_arena_fury",
+		ShortDesc = "เริ่มแข่งมีพลังสกิลเพิ่ม",
+		Description = "ปลากัดเริ่มยกแรกในสังเวียนด้วยพลังสกิล (EN) เพิ่มขึ้นพร้อมเปิดฉากบุกไว",
+		MaxLevel = 3,
 		CostPoints = 250,
+		Costs = { 250, 380, 520 },
+		BonusValues = { 15, 25, 35 },
+		BonusLabels = { "เริ่มไฟต์ +15 EN", "เริ่มไฟต์ +25 EN", "เริ่มไฟต์ +35 EN" },
 		Requires = "PondMaster",
-		Col = 3,
+		Col = 4,
 		Row = 1,
 		AccentRGB = { 242, 78, 92 },
 	},
 	DragonScales = {
-		Name = "เกล็ดมังกรคุ้มภัย",
-		ShortDesc = "เลือดในสนาม +15%",
-		Description = "เพิ่มพลังชีวิตสูงสุด (Max HP) ในสนามแข่งให้ปลากัดทุกตัวของคุณ +15%",
+		Name = "เกล็ดมังกรคุ้มกาย",
+		IconKey = "skill_dragon_scales",
+		ShortDesc = "เพิ่ม Max HP ในสนาม",
+		Description = "เสริมเกล็ดป้องกันเพิ่มพลังชีวิตสูงสุด (Max HP) ในสนามแข่งให้ปลากัดทุกตัว",
+		MaxLevel = 3,
 		CostPoints = 250,
+		Costs = { 250, 380, 520 },
+		BonusValues = { 0.12, 0.20, 0.30 },
+		BonusLabels = { "เลือดสนาม +12%", "เลือดสนาม +20%", "เลือดสนาม +30%" },
 		Requires = "TrainerPro",
-		Col = 3,
+		Col = 4,
 		Row = 3,
-		AccentRGB = { 92, 148, 255 },
+		AccentRGB = { 72, 218, 132 },
 	},
 	GrandBreeder = {
 		Name = "ปรมาจารย์เพาะพันธุ์ทอง",
-		ShortDesc = "ลูกปลาเก่ง + หายากขึ้น",
-		Description = "เพิ่มสเตตัสลูกปลาที่เกิดใหม่ทุกค่า +10% และเพิ่มโอกาสกลายพันธุ์ระดับสูง!",
+		IconKey = "skill_grand_breeder",
+		ShortDesc = "ลูกปลาเก่งและกลายพันธุ์สูง",
+		Description = "เพิ่มสเตตัสลูกปลาเกิดใหม่ทุกค่าและเพิ่มโอกาสได้สายพันธุ์ระดับหายากขึ้น",
+		MaxLevel = 3,
 		CostPoints = 400,
+		Costs = { 400, 600, 850 },
+		BonusValues = { 0.10, 0.18, 0.25 },
+		BonusLabels = { "ลูกปลาสเตตัส +10%", "ลูกปลาสเตตัส +18%", "ลูกปลาสเตตัส +25%" },
 		RequiresAny = { "ArenaFury", "DragonScales" },
-		Col = 4,
+		Col = 5,
 		Row = 2,
 		AccentRGB = { 252, 204, 68 },
 	},
 }
 
+function BettaConfig.GetSkillLevel(skillTreeTable, nodeKey: string): number
+	if typeof(skillTreeTable) ~= "table" then
+		return 0
+	end
+	local raw = skillTreeTable[nodeKey]
+	if raw == true then
+		return 1
+	elseif typeof(raw) == "number" then
+		local cfg = BettaConfig.SkillTree[nodeKey]
+		local maxLv = (cfg and cfg.MaxLevel) or 3
+		return math.clamp(math.floor(raw), 0, maxLv)
+	end
+	return 0
+end
+
 BettaConfig.Emotes = {
-	{ Key = "Wave", Name = "โบกมือทักทาย", R15 = "rbxassetid://507770239", R6 = "rbxassetid://128777973", ColorRGB = { 64, 182, 255 } },
-	{ Key = "Cheer", Name = "กระโดดไชโย!", R15 = "rbxassetid://507770677", R6 = "rbxassetid://129423131", ColorRGB = { 72, 218, 132 } },
-	{ Key = "Dance1", Name = "เต้นฉลองแชมป์", R15 = "rbxassetid://507771019", R6 = "rbxassetid://182435998", ColorRGB = { 252, 198, 62 } },
-	{ Key = "Dance2", Name = "เต้นจังหวะสนุก", R15 = "rbxassetid://507776043", R6 = "rbxassetid://182436842", ColorRGB = { 242, 108, 178 } },
-	{ Key = "Dance3", Name = "เต้นสายพลิ้ว", R15 = "rbxassetid://507777268", R6 = "rbxassetid://182436935", ColorRGB = { 168, 96, 255 } },
-	{ Key = "Laugh", Name = "หัวเราะอารมณ์ดี", R15 = "rbxassetid://507770818", R6 = "rbxassetid://129423030", ColorRGB = { 255, 142, 58 } },
+	{ Key = "Wave", AssetKey = "emote_wave", Name = "โบกมือ", R15 = "rbxassetid://507770239", R6 = "rbxassetid://128777973", Looped = false, ColorRGB = { 64, 182, 255 } },
+	{ Key = "Dance", AssetKey = "emote_dance", Name = "เต้นแชมป์", R15 = "rbxassetid://507771019", R6 = "rbxassetid://182435998", Looped = true, ColorRGB = { 252, 198, 62 } },
+	{ Key = "Cheer", AssetKey = "emote_cheer", Name = "ไชโย", R15 = "rbxassetid://507770677", R6 = "rbxassetid://129423131", Looped = false, ColorRGB = { 72, 218, 132 } },
+	{ Key = "Laugh", AssetKey = "emote_laugh", Name = "หัวเราะ", R15 = "rbxassetid://507770818", R6 = "rbxassetid://129423030", Looped = false, ColorRGB = { 255, 142, 58 } },
+	{ Key = "Point", AssetKey = "emote_point", Name = "ชี้ท้าดวล", R15 = "rbxassetid://507770453", R6 = "rbxassetid://128853357", Looped = false, ColorRGB = { 242, 108, 178 } },
+	{ Key = "Twirl", AssetKey = "emote_twirl", Name = "หมุนตัว", R15 = "rbxassetid://507777268", R6 = "rbxassetid://182436935", Looped = false, Spin360 = true, ColorRGB = { 168, 96, 255 } },
+}
+
+BettaConfig.DailyRewards = {
+	{ Day = 1, Title = "วันที่ 1", RewardName = "เหรียญขวัญถุง", AmountText = "+500 เหรียญ", Coins = 500, IconKey = "ui_daily_giftbox" },
+	{ Day = 2, Title = "วันที่ 2", RewardName = "หนอนแดงอบแห้ง", AmountText = "x5 ชิ้น", ItemKey = "Bloodworm", ItemQty = 5, IconKey = "ui_daily_giftbox" },
+	{ Day = 3, Title = "วันที่ 3", RewardName = "แต้มดาวคริสตัล", AmountText = "+100 แต้มดาว", Points = 100, IconKey = "ui_daily_giftbox" },
+	{ Day = 4, Title = "วันที่ 4", RewardName = "ถุงเหรียญทอง", AmountText = "+1,200 เหรียญ", Coins = 1200, IconKey = "ui_daily_giftbox" },
+	{ Day = 5, Title = "วันที่ 5", RewardName = "อาหารเม็ดทองคำ", AmountText = "x4 ชิ้น", ItemKey = "GoldenPellet", ItemQty = 4, IconKey = "ui_daily_giftbox" },
+	{ Day = 6, Title = "วันที่ 6", RewardName = "แต้มดาวชุดใหญ่", AmountText = "+220 แต้มดาว", Points = 220, IconKey = "ui_daily_giftbox" },
+	{ Day = 7, Title = "วันที่ 7 พิเศษ!", RewardName = "ไข่ปลากัดหายาก", AmountText = "สุ่มปลากัด Rare+ ฟรี!", RareEgg = true, Coins = 1500, IconKey = "ui_day7_chest" },
+}
+
+BettaConfig.PromoCodes = {
+	BETTAVILLAGE = {
+		RewardText = "+1,500 เหรียญ และ +80 แต้มดาว",
+		Coins = 1500,
+		Points = 80,
+	},
+	THAI2026 = {
+		RewardText = "+1,200 เหรียญ และ หนอนแดงอบแห้ง x5",
+		Coins = 1200,
+		ItemKey = "Bloodworm",
+		ItemQty = 5,
+	},
+	SUPERFISH = {
+		RewardText = "+150 แต้มดาว และ อาหารเม็ดทองคำ x3",
+		Points = 150,
+		ItemKey = "GoldenPellet",
+		ItemQty = 3,
+	},
+	GOLDENJAR = {
+		RewardText = "+2,000 เหรียญ และ คัมภีร์สกิล x1",
+		Coins = 2000,
+		ItemKey = "SkillScroll",
+		ItemQty = 1,
+	},
+	BETA2024 = {
+		Expired = true,
+	},
 }
 
 BettaConfig.StarterItems = {

@@ -18,6 +18,7 @@ local LocalPlayer = Players.LocalPlayer
 local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
 local BettaConfig = require(SharedFolder:WaitForChild("BettaConfig"))
 local BettaModelBuilder = require(SharedFolder:WaitForChild("BettaModelBuilder"))
+local UIAssetMap = require(SharedFolder:WaitForChild("UIAssetMap"))
 
 local BettaUI = {}
 local Callbacks = {}
@@ -34,6 +35,15 @@ local IsRightPanelCollapsed = false
 local IsRulesOpen = false
 local IsHelperHidden = false
 local IsEmoteOpen = false
+local IsGachaOpen = false
+local IsMatchResultOpen = false
+local SelectedSkillNodeKey = "FeedMaster"
+local QuestSubTab = "Quests"
+local ActiveEmoteKeyUI = nil
+local RedeemPending = false
+local LastTypedPromoCode = ""
+local PromoFeedbackMsg = ""
+local PromoFeedbackColor = nil
 local LastCoinsVal = nil
 local LastPointsVal = nil
 
@@ -74,7 +84,17 @@ local FarmSummaryBar
 local MinigameBackdrop
 local DetailBackdrop
 local WheelBackdrop
+local GachaBackdrop
+local MatchResultBackdrop
 local EmotePopup
+local ModalRibbonLabel = nil
+local DailyBadgeDot = nil
+local DailyTimerLabel = nil
+local EmoteSlotStrokes = {}
+local GachaSpinAngle = 0
+local GachaSunburstRef = nil
+local GachaPreviewFish = nil
+local SkillUpgradeBusy = false
 
 local HeroRefs = {}
 local HeroViewportFish = nil
@@ -106,10 +126,26 @@ local MinigameActive = false
 local SHOP_SPECIES_COLORS = {
 	Plakat = { R = 235, G = 52, B = 72 },
 	Halfmoon = { R = 48, G = 162, B = 248 },
-	Crowntail = { R = 245, G = 132, B = 42 },
+	Crowntail = { R = 64, G = 218, B = 152 },
 	Koi = { R = 248, G = 108, B = 48 },
-	Giant = { R = 64, G = 96, B = 188 },
+	Giant = { R = 98, G = 116, B = 238 },
+	DoubleTail = { R = 238, G = 88, B = 198 },
 	KoiGalaxy = { R = 178, G = 72, B = 248 },
+	DragonScale = { R = 255, G = 202, B = 52 },
+}
+
+local TAB_TITLES = {
+	Inventory = "คลังปลาของฉัน",
+	Care = "อาหาร & ยาบำรุง",
+	Minigames = "มินิเกมหมู่บ้าน",
+	Breeding = "เพาะพันธุ์ปลากัด",
+	ShopGacha = "ร้านค้า & กาชา",
+	SkillTree = "ผังพรสวรรค์สกิล",
+	Farm = "อัปเกรดฟาร์ม",
+	QuestsTrade = "ภารกิจ & อันดับ",
+	DailyRewards = "รางวัลเช็กชื่อ 7 วัน",
+	FishIndex = "สมุดสายพันธุ์ปลากัด",
+	SettingsCodes = "ตั้งค่า & แลกโค้ด",
 }
 
 local GLASS_BG = Color3.fromRGB(14, 22, 38)
@@ -121,7 +157,7 @@ local TEXT_MUTED = Color3.fromRGB(184, 206, 238)
 local GOLD_ACCENT = Color3.fromRGB(252, 204, 72)
 
 function BettaUI.IsAnyMenuOpen(): boolean
-	return IsModalOpen or MinigameActive or IsDetailOpen or IsWheelOpen
+	return IsModalOpen or MinigameActive or IsDetailOpen or IsWheelOpen or IsGachaOpen or IsMatchResultOpen
 end
 
 local function SyncMenuMouseState()
@@ -302,6 +338,132 @@ local function CreateBar(parent: Instance, size: UDim2, pos: UDim2, fillColor: C
 		textLbl.ZIndex = 5
 	end
 	return bg, fill, textLbl, trailFill
+end
+
+-- =====================================================================
+-- 50-ASSET GRAPHIC HELPERS (Page 3 & Page 9 Official Layering Specs)
+-- =====================================================================
+
+local function CreateAssetImage(parent: Instance, size: UDim2, pos: UDim2, assetKey: string, scaleType: Enum.ScaleType?, zIndex: number?)
+	local img = Instance.new("ImageLabel")
+	img.Name = assetKey
+	img.Size = size
+	img.Position = pos
+	img.BackgroundTransparency = 1
+	img.BorderSizePixel = 0
+	img.ScaleType = scaleType or Enum.ScaleType.Fit
+	if zIndex then
+		img.ZIndex = zIndex
+	end
+	img.Parent = parent
+	UIAssetMap.ApplyImage(img, assetKey)
+	return img
+end
+
+local function CreateAssetButton(parent: Instance, size: UDim2, pos: UDim2, text: string, assetKey: string, textColor: Color3?, textSize: number?, zIndex: number?)
+	local btn = Instance.new("ImageButton")
+	btn.Name = "AssetBtn_" .. assetKey
+	btn.Size = size
+	btn.Position = pos
+	btn.BackgroundTransparency = 1
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.ScaleType = Enum.ScaleType.Stretch
+	if zIndex then
+		btn.ZIndex = zIndex
+	end
+	btn.Parent = parent
+	UIAssetMap.ApplyImage(btn, assetKey)
+
+	local lbl = CreateLabel(btn, UDim2.new(1, -12, 0.86, 0), UDim2.fromOffset(6, 1), text, textSize or 13, textColor or Color3.fromRGB(255, 255, 255), true, Enum.TextXAlignment.Center)
+	lbl.TextStrokeTransparency = 0.32
+	if zIndex then
+		lbl.ZIndex = zIndex + 1
+	end
+
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { ImageColor3 = Color3.fromRGB(255, 255, 255) }):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { ImageColor3 = Color3.fromRGB(242, 245, 252) }):Play()
+	end)
+	btn.ImageColor3 = Color3.fromRGB(242, 245, 252)
+	return btn, lbl
+end
+
+-- Page 9 Exact 1024x256 (4:1) Metallic Meter:
+-- Back-to-Front: Dark Track (x216,y80,750x104) -> Fill (Anchor 0,0) -> healthbar_frame -> Heart/Bolt (x129,y130,156x156) -> TextLabel (x591,y132)
+local function CreateMetallicMeter(parent: Instance, size: UDim2, pos: UDim2, isEnergy: boolean, fillColor: Color3, labelText: string?, fontSize: number?)
+	local holder = Instance.new("Frame")
+	holder.Name = isEnergy and "MetallicENMeter" or "MetallicHPMeter"
+	holder.Size = size
+	holder.Position = pos
+	holder.BackgroundTransparency = 1
+	holder.BorderSizePixel = 0
+	holder.Parent = parent
+
+	local track = Instance.new("Frame")
+	track.Name = "DarkTrack"
+	track.Position = UDim2.fromScale(216 / 1024, 80 / 256)
+	track.Size = UDim2.fromScale(750 / 1024, 104 / 256)
+	track.BackgroundColor3 = Color3.fromRGB(16, 22, 38)
+	track.BorderSizePixel = 0
+	track.ClipsDescendants = true
+	track.ZIndex = 2
+	track.Parent = holder
+	AddCorner(track, 6)
+
+	local trailFill = Instance.new("Frame")
+	trailFill.Name = "DamageTrail"
+	trailFill.AnchorPoint = Vector2.new(0, 0)
+	trailFill.Position = UDim2.fromScale(0, 0)
+	trailFill.Size = UDim2.fromScale(1, 1)
+	trailFill.BackgroundColor3 = Color3.fromRGB(255, 232, 168)
+	trailFill.BackgroundTransparency = 0.30
+	trailFill.BorderSizePixel = 0
+	trailFill.ZIndex = 3
+	trailFill.Parent = track
+
+	local fill = Instance.new("Frame")
+	fill.Name = "ColorFill"
+	fill.AnchorPoint = Vector2.new(0, 0)
+	fill.Position = UDim2.fromScale(0, 0)
+	fill.Size = UDim2.fromScale(1, 1)
+	fill.BackgroundColor3 = fillColor
+	fill.BorderSizePixel = 0
+	fill.ZIndex = 4
+	fill.Parent = track
+
+	local topShine = Instance.new("Frame")
+	topShine.Size = UDim2.fromScale(1, 0.42)
+	topShine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	topShine.BackgroundTransparency = 0.80
+	topShine.BorderSizePixel = 0
+	topShine.ZIndex = 5
+	topShine.Parent = fill
+
+	local metalFrame = CreateAssetImage(holder, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), "healthbar_frame", Enum.ScaleType.Stretch, 6)
+	metalFrame.Name = "MetalFrame"
+
+	local socketIcon = CreateAssetImage(
+		holder,
+		UDim2.fromScale(156 / 1024, 156 / 256),
+		UDim2.fromScale(129 / 1024, 130 / 256),
+		isEnergy and "icon_energy_bolt" or "icon_heart_3d",
+		Enum.ScaleType.Fit,
+		7
+	)
+	socketIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+
+	local textLbl = nil
+	if labelText then
+		textLbl = CreateLabel(holder, UDim2.fromScale(0.70, 0.44), UDim2.fromScale(591 / 1024, 132 / 256), labelText, fontSize or 12, Color3.fromRGB(255, 255, 255), true, Enum.TextXAlignment.Center)
+		textLbl.AnchorPoint = Vector2.new(0.5, 0.5)
+		textLbl.TextStrokeTransparency = 0.25
+		textLbl.ZIndex = 8
+	end
+
+	return holder, fill, textLbl, trailFill
 end
 
 local function AddModalBlocker(parent: Instance, onOutsideClick)
@@ -1882,6 +2044,24 @@ local function UpdateDynamicBreedingUI()
 			BreedModalProgressFill.Size = UDim2.fromScale(pct, 1)
 		end
 	end
+
+	local dl = CurrentProfile.DailyLogin or { CurrentDay = 1, NextClaimAt = 0 }
+	local remDaily = math.max(0, (dl.NextClaimAt or 0) - os.time())
+	if DailyBadgeDot then
+		DailyBadgeDot.Visible = (remDaily <= 0)
+	end
+	if DailyTimerLabel and DailyTimerLabel.Parent then
+		if remDaily <= 0 then
+			DailyTimerLabel.Text = "พร้อมรับรางวัลประจำวันนี้แล้ว! แตะปุ่มรับรางวัลได้เลย"
+			DailyTimerLabel.TextColor3 = Color3.fromRGB(112, 248, 168)
+		else
+			local hh = math.floor(remDaily / 3600)
+			local mm = math.floor((remDaily % 3600) / 60)
+			local ss = remDaily % 60
+			DailyTimerLabel.Text = string.format("เวลารับวันถัดไป: %02d:%02d:%02d", hh, mm, ss)
+			DailyTimerLabel.TextColor3 = Color3.fromRGB(165, 224, 255)
+		end
+	end
 	UpdateKidHelperText()
 end
 
@@ -1913,10 +2093,14 @@ local function RenderHeaderAndPanel()
 	LastCoinsVal = newCoins
 	LastPointsVal = newPoints
 	if ModalCoinsLbl then
-		ModalCoinsLbl.Text = string.format("เหรียญ: %d", CurrentProfile.Coins or 0)
+		ModalCoinsLbl.Text = string.format("%d", CurrentProfile.Coins or 0)
 	end
 	if ModalPointsLbl then
-		ModalPointsLbl.Text = string.format("แต้มดาว: %d", CurrentProfile.Points or 0)
+		ModalPointsLbl.Text = string.format("%d", CurrentProfile.Points or 0)
+	end
+	if HelperBanner and not InCombat then
+		local showHelp = (not CurrentProfile.Settings) or (CurrentProfile.Settings.ShowHelper ~= false)
+		HelperBanner.Visible = showHelp and (not IsHelperHidden)
 	end
 
 	local stats = CurrentProfile.Stats or { Wins = 0, Losses = 0, RankPoints = 1000, Streak = 0 }
@@ -2094,13 +2278,20 @@ local function BuildShopProductCard(parent: Instance, cfg)
 	end
 
 	CreateLabel(card, UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 126), cfg.Title or "", 13, TEXT_PRIMARY, true)
-	CreateLabel(card, UDim2.new(1, -16, 0, 16), UDim2.fromOffset(8, 148), cfg.SubTitle or "", 11, TEXT_MUTED, false)
-	CreateLabel(card, UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 167), cfg.PriceText or "", 14, GOLD_ACCENT, true)
+	CreateLabel(card, UDim2.new(1, -16, 0, 16), UDim2.fromOffset(8, 147), cfg.SubTitle or "", 11, TEXT_MUTED, false)
 
-	local detailBtn = CreateButton(card, UDim2.fromOffset(102, 34), UDim2.fromOffset(8, 193), "ดูข้อมูล", GLASS_SOFT, TEXT_PRIMARY, 12, 9)
-	AddStroke(detailBtn, BORDER_SOFT, 1, 0.3)
+	local priceRow = Instance.new("Frame")
+	priceRow.Size = UDim2.new(1, -16, 0, 20)
+	priceRow.Position = UDim2.fromOffset(8, 166)
+	priceRow.BackgroundTransparency = 1
+	priceRow.Parent = card
+	CreateAssetImage(priceRow, UDim2.fromOffset(18, 18), UDim2.fromOffset(0, 1), cfg.UseStarIcon and "icon_star_gem" or "icon_coin_gold", Enum.ScaleType.Fit)
+	CreateLabel(priceRow, UDim2.new(1, -24, 1, 0), UDim2.fromOffset(22, 0), cfg.PriceText or "", 13, GOLD_ACCENT, true)
 
-	local buyBtn = CreateButton(card, UDim2.fromOffset(132, 34), UDim2.new(1, -140, 0, 193), cfg.BuyBtnText or "ซื้อเลย", cfg.BuyBtnColor or Color3.fromRGB(46, 168, 98), cfg.BuyBtnTextColor, 12, 9)
+	local detailBtn = CreateAssetButton(card, UDim2.fromOffset(104, 36), UDim2.fromOffset(8, 191), "รายละเอียด", "btn_blue", Color3.fromRGB(255, 255, 255), 11)
+	local buyAssetKey = cfg.BuyBtnAsset or (cfg.IsEquippedOrRed and "btn_red" or (cfg.IsGoldBtn and "btn_gold" or "btn_green"))
+	local buyTxtCol = (buyAssetKey == "btn_gold") and Color3.fromRGB(32, 20, 6) or Color3.fromRGB(255, 255, 255)
+	local buyBtn = CreateAssetButton(card, UDim2.fromOffset(132, 36), UDim2.new(1, -140, 0, 191), cfg.BuyBtnText or "ซื้อเลย", buyAssetKey, buyTxtCol, 12)
 
 	local openDetailFn = function()
 		if cfg.DetailSpec then
@@ -2124,8 +2315,12 @@ local function RebuildModalContent(preserveScroll: boolean?)
 	ClearModalViewportCache()
 	BreedModalTimerLabel = nil
 	BreedModalProgressFill = nil
+	DailyTimerLabel = nil
 	for _, ch in ipairs(ModalScroll:GetChildren()) do
 		ch:Destroy()
+	end
+	if ModalRibbonLabel then
+		ModalRibbonLabel.Text = TAB_TITLES[CurrentTab] or "สมุดหมู่บ้านปลากัด"
 	end
 	for tabName, btn in pairs(TabButtons) do
 		local active = (tabName == CurrentTab)
@@ -2136,7 +2331,7 @@ local function RebuildModalContent(preserveScroll: boolean?)
 	local isShop = (CurrentTab == "ShopGacha")
 	local isFarm = (CurrentTab == "Farm")
 	local isMinigames = (CurrentTab == "Minigames")
-	local isSkillTree = (CurrentTab == "SkillTree")
+	local isCustomCanvas = (CurrentTab == "SkillTree" or CurrentTab == "DailyRewards" or CurrentTab == "SettingsCodes" or CurrentTab == "FishIndex")
 	if ShopFilterBar then ShopFilterBar.Visible = isShop end
 	if FarmSummaryBar then FarmSummaryBar.Visible = isFarm end
 
@@ -2169,7 +2364,7 @@ local function RebuildModalContent(preserveScroll: boolean?)
 		activeLayout.CellPadding = UDim2.fromOffset(12, 12)
 		activeLayout.SortOrder = Enum.SortOrder.LayoutOrder
 		activeLayout.Parent = ModalScroll
-	elseif not isSkillTree then
+	elseif not isCustomCanvas then
 		local activeLayout = Instance.new("UIListLayout")
 		activeLayout.Padding = UDim.new(0, 9)
 		activeLayout.Parent = ModalScroll
@@ -2709,27 +2904,68 @@ local function RebuildModalContent(preserveScroll: boolean?)
 		end
 
 	elseif CurrentTab == "SkillTree" then
-		-- Interactive Connected UIverse-inspired Breeder Skill Tree!
-		local unlocked = CurrentProfile.SkillTree or {}
-		local canvas = Instance.new("Frame")
-		canvas.Size = UDim2.fromOffset(818, 428)
-		canvas.BackgroundColor3 = Color3.fromRGB(14, 24, 46)
-		canvas.BorderSizePixel = 0
-		canvas.Parent = ModalScroll
-		AddCorner(canvas, 16)
-		AddStroke(canvas, GOLD_ACCENT, 1.5, 0.22)
-		AddGradient(canvas, Color3.fromRGB(20, 36, 68), Color3.fromRGB(10, 18, 34), 90)
+		-- Official Page 2 & Page 9 Hexagon Skill Tree + Right Inspector Panel!
+		local skillTreeState = CurrentProfile.SkillTree or {}
+		local myStars = CurrentProfile.Points or 0
 
-		CreateLabel(canvas, UDim2.new(1, -32, 0, 24), UDim2.fromOffset(16, 10), "ผังพรสวรรค์เซียนปลากัด (Skill Tree) — ใช้แต้มดาวปลดล็อกบัฟถาวร!", 15, GOLD_ACCENT, true)
-		CreateLabel(canvas, UDim2.new(1, -32, 0, 18), UDim2.fromOffset(16, 34), "เริ่มจาก 'มือทองนักป้อน' ด้านซ้าย แล้วเลือกอัปเกรดต่อยอดไปถึงปรมาจารย์เพาะพันธุ์ทอง!", 12, TEXT_MUTED, false)
+		local rootHolder = Instance.new("Frame")
+		rootHolder.Size = UDim2.fromOffset(822, 434)
+		rootHolder.BackgroundTransparency = 1
+		rootHolder.Parent = ModalScroll
 
-		local colX = { [1] = 22, [2] = 224, [3] = 426, [4] = 626 }
-		local rowY = { [1] = 74, [2] = 188, [3] = 302 }
-		local nodeW, nodeH = 172, 106
+		local graphBox = Instance.new("Frame")
+		graphBox.Size = UDim2.fromOffset(532, 430)
+		graphBox.Position = UDim2.fromOffset(0, 0)
+		graphBox.BackgroundColor3 = Color3.fromRGB(12, 22, 44)
+		graphBox.BorderSizePixel = 0
+		graphBox.ClipsDescendants = true
+		graphBox.Parent = rootHolder
+		AddCorner(graphBox, 16)
+		AddStroke(graphBox, Color3.fromRGB(72, 118, 192), 1.5, 0.22)
+		AddGradient(graphBox, Color3.fromRGB(20, 34, 66), Color3.fromRGB(10, 16, 32), 90)
+
+		CreateLabel(graphBox, UDim2.new(1, -24, 0, 22), UDim2.fromOffset(14, 8), "แตะช่องหกเหลี่ยมเพื่อดูระดับและผลโบนัส (ทอง = มีสกิล · มรกต = อัปได้ทันที · โลหะ = ล็อก)", 11, TEXT_MUTED, true)
+
+		local inspector = Instance.new("Frame")
+		inspector.Size = UDim2.fromOffset(280, 430)
+		inspector.Position = UDim2.fromOffset(542, 0)
+		inspector.BackgroundColor3 = Color3.fromRGB(16, 28, 54)
+		inspector.BorderSizePixel = 0
+		inspector.Parent = rootHolder
+		AddCorner(inspector, 16)
+		AddStroke(inspector, GOLD_ACCENT, 1.6, 0.18)
+		AddGradient(inspector, Color3.fromRGB(24, 40, 74), Color3.fromRGB(12, 20, 38), 90)
+
+		local colCenter = { [1] = 56, [2] = 160, [3] = 268, [4] = 376, [5] = 476 }
+		local rowCenter = { [1] = 104, [2] = 218, [3] = 332 }
+		local slotSize = 86
+
+		local function checkPrereqMet(nd)
+			if not nd then
+				return false, ""
+			end
+			if nd.Requires then
+				local reqCfg = BettaConfig.SkillTree[nd.Requires]
+				local ok = BettaConfig.GetSkillLevel(skillTreeState, nd.Requires) >= 1
+				return ok, string.format("ต้องมี '%s' Lv.1", reqCfg and reqCfg.Name or nd.Requires)
+			elseif nd.RequiresAny then
+				local names = {}
+				local anyOk = false
+				for _, rk in ipairs(nd.RequiresAny) do
+					local rc = BettaConfig.SkillTree[rk]
+					table.insert(names, rc and rc.Name or rk)
+					if BettaConfig.GetSkillLevel(skillTreeState, rk) >= 1 then
+						anyOk = true
+					end
+				end
+				return anyOk, "ต้องมี " .. table.concat(names, " หรือ ") .. " Lv.1"
+			end
+			return true, "จุดเริ่มต้นสายหลัก (ปลดล็อกได้ทันที)"
+		end
 
 		local function drawBeam(c1: number, r1: number, c2: number, r2: number, isLit: boolean)
-			local x1, y1 = colX[c1] + nodeW * 0.5, rowY[r1] + nodeH * 0.5
-			local x2, y2 = colX[c2] + nodeW * 0.5, rowY[r2] + nodeH * 0.5
+			local x1, y1 = colCenter[c1], rowCenter[r1]
+			local x2, y2 = colCenter[c2], rowCenter[r2]
 			local dx, dy = x2 - x1, y2 - y1
 			local len = math.sqrt(dx * dx + dy * dy)
 			local line = Instance.new("Frame")
@@ -2740,60 +2976,222 @@ local function RebuildModalContent(preserveScroll: boolean?)
 			line.BackgroundColor3 = isLit and GOLD_ACCENT or Color3.fromRGB(54, 76, 118)
 			line.BorderSizePixel = 0
 			line.ZIndex = 2
-			line.Parent = canvas
+			line.Parent = graphBox
 			AddCorner(line, 3)
 		end
 
-		drawBeam(1, 2, 2, 1, unlocked.FeedMaster == true)
-		drawBeam(1, 2, 2, 3, unlocked.FeedMaster == true)
-		drawBeam(2, 1, 3, 1, unlocked.PondMaster == true)
-		drawBeam(2, 3, 3, 3, unlocked.TrainerPro == true)
-		drawBeam(3, 1, 4, 2, unlocked.ArenaFury == true)
-		drawBeam(3, 3, 4, 2, unlocked.DragonScales == true)
+		-- Center Egg -> FeedMaster -> Branches -> GrandBreeder
+		drawBeam(1, 2, 2, 2, true)
+		drawBeam(2, 2, 3, 1, BettaConfig.GetSkillLevel(skillTreeState, "FeedMaster") >= 1)
+		drawBeam(2, 2, 3, 3, BettaConfig.GetSkillLevel(skillTreeState, "FeedMaster") >= 1)
+		drawBeam(3, 1, 4, 1, BettaConfig.GetSkillLevel(skillTreeState, "PondMaster") >= 1)
+		drawBeam(3, 3, 4, 3, BettaConfig.GetSkillLevel(skillTreeState, "TrainerPro") >= 1)
+		drawBeam(4, 1, 5, 2, BettaConfig.GetSkillLevel(skillTreeState, "ArenaFury") >= 1)
+		drawBeam(4, 3, 5, 2, BettaConfig.GetSkillLevel(skillTreeState, "DragonScales") >= 1)
 
-		for _, nKey in ipairs(BettaConfig.SkillTreeOrder or {}) do
-			local nd = BettaConfig.SkillTree and BettaConfig.SkillTree[nKey]
-			if nd then
-				local isOwned = (unlocked[nKey] == true)
-				local canUnlock = not isOwned
-				if nd.Requires and not unlocked[nd.Requires] then
-					canUnlock = false
-				end
-				if nd.RequiresAny then
-					local anyMet = false
-					for _, rk in ipairs(nd.RequiresAny) do
-						if unlocked[rk] then anyMet = true break end
-					end
-					if not anyMet then canUnlock = false end
-				end
+		local function createHexSlot(nodeKey: string, cx: number, cy: number, iconKey: string, frameKey: string, isLockedDim: boolean, captionText: string, subPillText: string)
+			-- Page 9 Exact Layering: Transparent ImageButton hit-area -> 56% centered Icon -> 100% centered Hex Frame!
+			local slotBtn = Instance.new("ImageButton")
+			slotBtn.Name = "HexSlot_" .. nodeKey
+			slotBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+			slotBtn.Position = UDim2.fromOffset(cx, cy)
+			slotBtn.Size = UDim2.fromOffset(slotSize, slotSize)
+			slotBtn.BackgroundTransparency = 1
+			slotBtn.AutoButtonColor = false
+			slotBtn.ZIndex = 4
+			slotBtn.Parent = graphBox
 
-				local rgb = nd.AccentRGB or { 80, 180, 250 }
-				local accent = Color3.fromRGB(rgb[1], rgb[2], rgb[3])
-				local card = Instance.new("Frame")
-				card.Position = UDim2.fromOffset(colX[nd.Col] or 22, rowY[nd.Row] or 188)
-				card.Size = UDim2.fromOffset(nodeW, nodeH)
-				card.BackgroundColor3 = isOwned and Color3.fromRGB(26, 52, 46) or (canUnlock and Color3.fromRGB(26, 40, 68) or Color3.fromRGB(18, 24, 38))
-				card.BorderSizePixel = 0
-				card.ZIndex = 4
-				card.Parent = canvas
-				AddCorner(card, 14)
-				AddStroke(card, isOwned and GOLD_ACCENT or (canUnlock and accent or Color3.fromRGB(62, 74, 98)), isOwned and 2.4 or 1.6, 0.1)
-
-				CreateLabel(card, UDim2.new(1, -14, 0, 22), UDim2.fromOffset(8, 6), nd.Name, 13, isOwned and GOLD_ACCENT or TEXT_PRIMARY, true)
-				local desc = CreateLabel(card, UDim2.new(1, -14, 0, 34), UDim2.fromOffset(8, 28), nd.Description, 10, TEXT_MUTED, false)
-				desc.TextWrapped = true
-
-				local btnTxt = isOwned and "ปลดล็อกแล้ว ✓" or (canUnlock and string.format("อัปเกรด (%d แต้ม)", nd.CostPoints) or string.format("ล็อก (%d แต้ม)", nd.CostPoints))
-				local btnCol = isOwned and Color3.fromRGB(46, 168, 98) or (canUnlock and accent or Color3.fromRGB(52, 62, 84))
-				local btnTxtCol = (canUnlock and not isOwned) and Color3.fromRGB(16, 20, 28) or Color3.fromRGB(255, 255, 255)
-				local actBtn = CreateButton(card, UDim2.new(1, -16, 0, 30), UDim2.fromOffset(8, 68), btnTxt, btnCol, btnTxtCol, 11, 8)
-				actBtn.ZIndex = 5
-				actBtn.MouseButton1Click:Connect(function()
-					if not isOwned and Callbacks.OnUnlockSkillNode then
-						Callbacks.OnUnlockSkillNode(nKey)
-					end
-				end)
+			if SelectedSkillNodeKey == nodeKey then
+				local selRing = Instance.new("Frame")
+				selRing.AnchorPoint = Vector2.new(0.5, 0.5)
+				selRing.Position = UDim2.fromScale(0.5, 0.5)
+				selRing.Size = UDim2.fromOffset(slotSize + 8, slotSize + 8)
+				selRing.BackgroundTransparency = 1
+				selRing.ZIndex = 3
+				selRing.Parent = slotBtn
+				AddCorner(selRing, 48)
+				AddStroke(selRing, Color3.fromRGB(255, 244, 152), 2.2, 0.15)
 			end
+
+			local innerIcon = CreateAssetImage(slotBtn, UDim2.fromScale(0.56, 0.56), UDim2.fromScale(0.5, 0.5), iconKey, Enum.ScaleType.Fit, 5)
+			innerIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+			if isLockedDim then
+				innerIcon.ImageColor3 = Color3.fromRGB(115, 125, 148)
+			end
+
+			local hexFrame = CreateAssetImage(slotBtn, UDim2.fromScale(1, 1), UDim2.fromScale(0.5, 0.5), frameKey, Enum.ScaleType.Fit, 6)
+			hexFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+
+			local pill = CreateLabel(graphBox, UDim2.fromOffset(60, 16), UDim2.fromOffset(cx - 30, cy + 36), subPillText, 10, Color3.fromRGB(255, 248, 214), true, Enum.TextXAlignment.Center)
+			pill.BackgroundTransparency = 0.15
+			pill.BackgroundColor3 = Color3.fromRGB(14, 22, 38)
+			pill.ZIndex = 7
+			AddCorner(pill, 6)
+
+			local cap = CreateLabel(graphBox, UDim2.fromOffset(96, 16), UDim2.fromOffset(cx - 48, cy + 53), captionText, 10, isLockedDim and TEXT_MUTED or TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
+			cap.ZIndex = 7
+
+			slotBtn.Activated:Connect(function()
+				SelectedSkillNodeKey = nodeKey
+				RebuildModalContent(true)
+			end)
+		end
+
+		-- 1) Center Golden Egg Core Node (Always Gold Frame per Page 2 rule!)
+		local totalLevels = 0
+		local maxTotalLevels = 0
+		for _, k in ipairs(BettaConfig.SkillTreeOrder or {}) do
+			local c = BettaConfig.SkillTree[k]
+			totalLevels += BettaConfig.GetSkillLevel(skillTreeState, k)
+			maxTotalLevels += ((c and c.MaxLevel) or 3)
+		end
+		createHexSlot("CenterEgg", colCenter[1], rowCenter[2], "skill_center_egg", "hex_frame_gold", false, "ไข่ทองแกนกลาง", string.format("%d/%d", totalLevels, maxTotalLevels))
+
+		-- 2) All 6 Skill Tree Nodes
+		for _, nKey in ipairs(BettaConfig.SkillTreeOrder or {}) do
+			local nd = BettaConfig.SkillTree[nKey]
+			if nd then
+				local curLv = BettaConfig.GetSkillLevel(skillTreeState, nKey)
+				local maxLv = nd.MaxLevel or 3
+				local prereqOk = checkPrereqMet(nd)
+				local nextCost = (curLv < maxLv) and ((nd.Costs and nd.Costs[curLv + 1]) or nd.CostPoints or 100) or 0
+				local canUpgradeNow = prereqOk and (curLv < maxLv) and (myStars >= nextCost)
+
+				-- Exact Page 2 Frame Priority:
+				-- Active Emerald if immediately upgradeable -> Gold if already owned -> Locked otherwise!
+				local frameAsset = "hex_frame_locked"
+				local dimIcon = false
+				if canUpgradeNow then
+					frameAsset = "hex_frame_active"
+				elseif curLv > 0 then
+					frameAsset = "hex_frame_gold"
+				else
+					frameAsset = "hex_frame_locked"
+					dimIcon = true
+				end
+
+				createHexSlot(
+					nKey,
+					colCenter[nd.Col] or 160,
+					rowCenter[nd.Row] or 218,
+					nd.IconKey or "skill_feed_master",
+					frameAsset,
+					dimIcon,
+					nd.Name,
+					string.format("Lv.%d/%d", curLv, maxLv)
+				)
+			end
+		end
+
+		-- 3) Populate Right-Hand Inspector Panel for SelectedSkillNodeKey
+		if SelectedSkillNodeKey == "CenterEgg" or not BettaConfig.SkillTree[SelectedSkillNodeKey] then
+			local bigSlot = Instance.new("Frame")
+			bigSlot.AnchorPoint = Vector2.new(0.5, 0)
+			bigSlot.Position = UDim2.new(0.5, 0, 0, 18)
+			bigSlot.Size = UDim2.fromOffset(96, 96)
+			bigSlot.BackgroundTransparency = 1
+			bigSlot.Parent = inspector
+			local ic = CreateAssetImage(bigSlot, UDim2.fromScale(0.56, 0.56), UDim2.fromScale(0.5, 0.5), "skill_center_egg", Enum.ScaleType.Fit, 4)
+			ic.AnchorPoint = Vector2.new(0.5, 0.5)
+			local fr = CreateAssetImage(bigSlot, UDim2.fromScale(1, 1), UDim2.fromScale(0.5, 0.5), "hex_frame_gold", Enum.ScaleType.Fit, 5)
+			fr.AnchorPoint = Vector2.new(0.5, 0.5)
+
+			CreateLabel(inspector, UDim2.new(1, -24, 0, 24), UDim2.fromOffset(12, 122), "ไข่ทองแกนกลางหมู่บ้าน", 16, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
+			CreateLabel(inspector, UDim2.new(1, -24, 0, 20), UDim2.fromOffset(12, 148), string.format("ความคืบหน้าผังสกิลรวม: %d / %d ระดับ", totalLevels, maxTotalLevels), 12, Color3.fromRGB(152, 232, 255), true, Enum.TextXAlignment.Center)
+
+			local infoLbl = CreateLabel(inspector, UDim2.new(1, -28, 0, 96), UDim2.fromOffset(14, 178), "จุดกำเนิดพรสวรรค์เซียนปลากัดไทย! ใช้แต้มดาวคริสตัลจากมินิเกม ภารกิจ สมุดสายพันธุ์ และการประลอง เพื่ออัปเกรดสกิลติดตัวถาวรสูงสุดช่องละ 3 ระดับ", 12, TEXT_PRIMARY, false)
+			infoLbl.TextWrapped = true
+			infoLbl.TextYAlignment = Enum.TextYAlignment.Top
+
+			local starBox = Instance.new("Frame")
+			starBox.Size = UDim2.new(1, -28, 0, 38)
+			starBox.Position = UDim2.fromOffset(14, 290)
+			starBox.BackgroundColor3 = Color3.fromRGB(12, 22, 42)
+			starBox.BorderSizePixel = 0
+			starBox.Parent = inspector
+			AddCorner(starBox, 10)
+			AddStroke(starBox, Color3.fromRGB(88, 198, 255), 1.2, 0.25)
+			CreateAssetImage(starBox, UDim2.fromOffset(24, 24), UDim2.fromOffset(10, 7), "icon_star_gem", Enum.ScaleType.Fit)
+			CreateLabel(starBox, UDim2.new(1, -44, 1, 0), UDim2.fromOffset(40, 0), string.format("แต้มดาวคงเหลือ: %d แต้ม", myStars), 13, Color3.fromRGB(148, 228, 255), true)
+
+			local goFirstBtn = CreateAssetButton(inspector, UDim2.new(1, -28, 0, 46), UDim2.fromOffset(14, 348), "ดูสกิลแรก: มือทองนักป้อน", "btn_gold", Color3.fromRGB(32, 20, 6), 13)
+			goFirstBtn.Activated:Connect(function()
+				SelectedSkillNodeKey = "FeedMaster"
+				RebuildModalContent(true)
+			end)
+		else
+			local nd = BettaConfig.SkillTree[SelectedSkillNodeKey]
+			local curLv = BettaConfig.GetSkillLevel(skillTreeState, SelectedSkillNodeKey)
+			local maxLv = nd.MaxLevel or 3
+			local prereqOk, prereqTxt = checkPrereqMet(nd)
+			local nextLv = math.min(maxLv, curLv + 1)
+			local nextCost = (curLv < maxLv) and ((nd.Costs and nd.Costs[nextLv]) or nd.CostPoints or 100) or 0
+			local canUpgradeNow = prereqOk and (curLv < maxLv) and (myStars >= nextCost)
+			local frameAsset = canUpgradeNow and "hex_frame_active" or ((curLv > 0) and "hex_frame_gold" or "hex_frame_locked")
+
+			local bigSlot = Instance.new("Frame")
+			bigSlot.AnchorPoint = Vector2.new(0.5, 0)
+			bigSlot.Position = UDim2.new(0.5, 0, 0, 14)
+			bigSlot.Size = UDim2.fromOffset(92, 92)
+			bigSlot.BackgroundTransparency = 1
+			bigSlot.Parent = inspector
+			local ic = CreateAssetImage(bigSlot, UDim2.fromScale(0.56, 0.56), UDim2.fromScale(0.5, 0.5), nd.IconKey or "skill_feed_master", Enum.ScaleType.Fit, 4)
+			ic.AnchorPoint = Vector2.new(0.5, 0.5)
+			if curLv == 0 and not canUpgradeNow then
+				ic.ImageColor3 = Color3.fromRGB(125, 135, 158)
+			end
+			local fr = CreateAssetImage(bigSlot, UDim2.fromScale(1, 1), UDim2.fromScale(0.5, 0.5), frameAsset, Enum.ScaleType.Fit, 5)
+			fr.AnchorPoint = Vector2.new(0.5, 0.5)
+
+			CreateLabel(inspector, UDim2.new(1, -20, 0, 24), UDim2.fromOffset(10, 110), nd.Name, 16, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
+			CreateLabel(inspector, UDim2.new(1, -20, 0, 18), UDim2.fromOffset(10, 134), string.format("ระดับปัจจุบัน: Lv.%d / %d (เพดานสูงสุด %d)", curLv, maxLv, maxLv), 12, Color3.fromRGB(152, 232, 255), true, Enum.TextXAlignment.Center)
+
+			local descLbl = CreateLabel(inspector, UDim2.new(1, -24, 0, 42), UDim2.fromOffset(12, 158), nd.Description, 11, TEXT_MUTED, false)
+			descLbl.TextWrapped = true
+			descLbl.TextYAlignment = Enum.TextYAlignment.Top
+
+			local curEffectTxt = (curLv > 0 and nd.BonusLabels and nd.BonusLabels[curLv]) and ("ผลปัจจุบัน: " .. nd.BonusLabels[curLv]) or "ผลปัจจุบัน: ยังไม่ได้ปลดล็อก (Lv.0)"
+			local nextEffectTxt = (curLv < maxLv and nd.BonusLabels and nd.BonusLabels[nextLv]) and ("ระดับถัดไป (Lv." .. nextLv .. "): " .. nd.BonusLabels[nextLv]) or "อัปเกรดเต็มเพดานสูงสุดแล้ว!"
+
+			CreateLabel(inspector, UDim2.new(1, -24, 0, 20), UDim2.fromOffset(12, 206), curEffectTxt, 12, (curLv > 0) and Color3.fromRGB(112, 248, 168) or TEXT_MUTED, true)
+			CreateLabel(inspector, UDim2.new(1, -24, 0, 20), UDim2.fromOffset(12, 228), nextEffectTxt, 12, GOLD_ACCENT, true)
+			CreateLabel(inspector, UDim2.new(1, -24, 0, 20), UDim2.fromOffset(12, 252), "เงื่อนไข: " .. prereqTxt, 11, prereqOk and Color3.fromRGB(152, 236, 192) or Color3.fromRGB(255, 162, 162), false)
+
+			local costBox = Instance.new("Frame")
+			costBox.Size = UDim2.new(1, -24, 0, 36)
+			costBox.Position = UDim2.fromOffset(12, 282)
+			costBox.BackgroundColor3 = Color3.fromRGB(12, 20, 38)
+			costBox.BorderSizePixel = 0
+			costBox.Parent = inspector
+			AddCorner(costBox, 9)
+			AddStroke(costBox, Color3.fromRGB(88, 198, 255), 1.2, 0.3)
+			CreateAssetImage(costBox, UDim2.fromOffset(22, 22), UDim2.fromOffset(10, 7), "icon_star_gem", Enum.ScaleType.Fit)
+			local costMsg = (curLv >= maxLv) and "สำเร็จครบทุกระดับแล้ว!"
+				or ((myStars >= nextCost) and string.format("ใช้ %d แต้มดาว (มี %d)", nextCost, myStars) or string.format("ใช้ %d แต้มดาว (ขาดอีก %d)", nextCost, nextCost - myStars))
+			CreateLabel(costBox, UDim2.new(1, -40, 1, 0), UDim2.fromOffset(36, 0), costMsg, 12, Color3.fromRGB(165, 232, 255), true)
+
+			local btnText = (curLv >= maxLv) and "เต็มระดับสูงสุด ✓"
+				or (canUpgradeNow and string.format("ยืนยันอัปเกรด Lv.%d", nextLv) or (not prereqOk and "ยังไม่ผ่านเงื่อนไข" or "แต้มดาวไม่พอ"))
+			local btnAsset = (curLv >= maxLv) and "btn_gold" or (canUpgradeNow and "btn_green" or "btn_blue")
+			local btnTxtCol = (btnAsset == "btn_gold") and Color3.fromRGB(32, 20, 6) or Color3.fromRGB(255, 255, 255)
+			local upgBtn, upgLbl = CreateAssetButton(inspector, UDim2.new(1, -24, 0, 48), UDim2.fromOffset(12, 332), btnText, btnAsset, btnTxtCol, 13)
+			upgBtn.Activated:Connect(function()
+				if SkillUpgradeBusy or curLv >= maxLv then
+					return
+				end
+				if not prereqOk or myStars < nextCost then
+					BettaUI.ShowToast(not prereqOk and prereqTxt or string.format("แต้มดาวไม่พอ! ขาดอีก %d แต้ม", nextCost - myStars), true)
+					return
+				end
+				SkillUpgradeBusy = true
+				upgLbl.Text = "กำลังอัปเกรด..."
+				if Callbacks.OnUnlockSkillNode then
+					Callbacks.OnUnlockSkillNode(SelectedSkillNodeKey)
+				end
+				task.delay(0.45, function()
+					SkillUpgradeBusy = false
+				end)
+			end)
 		end
 
 	elseif CurrentTab == "Farm" then
@@ -2953,94 +3351,526 @@ local function RebuildModalContent(preserveScroll: boolean?)
 			end
 		end
 
-	elseif CurrentTab == "QuestsTrade" then
-		local lbCard = Instance.new("Frame")
-		local rowCount = math.max(1, math.min(5, #LeaderboardEntries))
-		lbCard.Size = UDim2.new(1, -8, 0, 48 + rowCount * 26)
-		lbCard.BackgroundColor3 = Color3.fromRGB(18, 30, 54)
-		lbCard.BorderSizePixel = 0
-		lbCard.Parent = ModalScroll
-		AddCorner(lbCard, 13)
-		AddStroke(lbCard, GOLD_ACCENT, 1.5, 0.18)
+	elseif CurrentTab == "DailyRewards" then
+		-- Page 7 Official 7-Day Daily Login Rewards Screen (Days 1-6 ui_daily_giftbox + Day 7 ui_day7_chest)
+		local dl = CurrentProfile.DailyLogin or { CurrentDay = 1, NextClaimAt = 0, TotalClaimed = 0 }
+		local curDay = math.clamp(dl.CurrentDay or 1, 1, 7)
+		local canClaimToday = (os.time() >= (dl.NextClaimAt or 0))
 
-		CreateLabel(lbCard, UDim2.new(1, -24, 0, 24), UDim2.fromOffset(14, 10), "ทำเนียบเจ้าสังเวียน · อันดับผู้เล่นในหมู่บ้าน", 14, GOLD_ACCENT, true)
-		if #LeaderboardEntries == 0 then
-			CreateLabel(lbCard, UDim2.new(1, -24, 0, 22), UDim2.fromOffset(14, 38), "กำลังโหลดอันดับผู้เล่น...", 12, TEXT_MUTED, false)
-		else
-			for idx = 1, rowCount do
-				local ent = LeaderboardEntries[idx]
-				local rankCol = (idx == 1) and GOLD_ACCENT or ((idx == 2) and Color3.fromRGB(215, 228, 246) or ((idx == 3) and Color3.fromRGB(238, 156, 88) or TEXT_PRIMARY))
-				local lineTxt = string.format("#%d  %s  ·  %s  (%d RP | ชนะ %d ครั้ง)", idx, tostring(ent.DisplayName or "ผู้เล่น"), BettaConfig.GetRankTitle(ent.RankPoints), ent.RankPoints or 1000, ent.Wins or 0)
-				CreateLabel(lbCard, UDim2.new(1, -28, 0, 22), UDim2.fromOffset(14, 36 + (idx - 1) * 26), lineTxt, 12, rankCol, idx <= 3)
+		local root = Instance.new("Frame")
+		root.Size = UDim2.fromOffset(824, 434)
+		root.BackgroundTransparency = 1
+		root.Parent = ModalScroll
+
+		local topBar = Instance.new("Frame")
+		topBar.Size = UDim2.fromOffset(822, 48)
+		topBar.BackgroundColor3 = Color3.fromRGB(16, 28, 54)
+		topBar.BorderSizePixel = 0
+		topBar.Parent = root
+		AddCorner(topBar, 12)
+		AddStroke(topBar, GOLD_ACCENT, 1.4, 0.22)
+		CreateLabel(topBar, UDim2.fromOffset(420, 24), UDim2.fromOffset(16, 12), string.format("เช็กชื่อรับรางวัลรายวัน 7 วัน (สะสมรับแล้ว %d ครั้ง)", dl.TotalClaimed or 0), 14, GOLD_ACCENT, true)
+		DailyTimerLabel = CreateLabel(topBar, UDim2.fromOffset(370, 24), UDim2.new(1, -384, 0, 12), "", 12, Color3.fromRGB(112, 248, 168), true, Enum.TextXAlignment.Right)
+		UpdateDynamicBreedingUI()
+
+		-- Days 1-6 Grid (3 cols x 2 rows)
+		local rewards = BettaConfig.DailyRewards or {}
+		for d = 1, 6 do
+			local rCfg = rewards[d]
+			if rCfg then
+				local col = (d - 1) % 3
+				local row = math.floor((d - 1) / 3)
+				local isPast = (d < curDay)
+				local isCurrent = (d == curDay)
+				local claimable = isCurrent and canClaimToday
+
+				local card = Instance.new("Frame")
+				card.Size = UDim2.fromOffset(166, 182)
+				card.Position = UDim2.fromOffset(col * 176, 58 + row * 190)
+				card.BackgroundColor3 = claimable and Color3.fromRGB(24, 46, 78) or (isPast and Color3.fromRGB(16, 30, 44) or GLASS_CARD)
+				card.BorderSizePixel = 0
+				card.Parent = root
+				AddCorner(card, 14)
+				AddStroke(card, claimable and GOLD_ACCENT or (isPast and Color3.fromRGB(72, 208, 142) or BORDER_SOFT), claimable and 2.2 or 1.3, 0.18)
+
+				local statusTxt = isPast and "รับแล้ว ✓" or (claimable and "รับได้!" or (isCurrent and "รอเวลา" or "ยังไม่ถึงวัน"))
+				local statusCol = isPast and Color3.fromRGB(72, 214, 142) or (claimable and GOLD_ACCENT or Color3.fromRGB(64, 88, 128))
+				local badge = CreateLabel(card, UDim2.fromOffset(78, 18), UDim2.new(1, -86, 0, 7), statusTxt, 10, (claimable or isPast) and Color3.fromRGB(16, 20, 28) or TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
+				badge.BackgroundTransparency = 0
+				badge.BackgroundColor3 = statusCol
+				AddCorner(badge, 6)
+
+				CreateLabel(card, UDim2.fromOffset(68, 18), UDim2.fromOffset(10, 7), rCfg.Title, 12, GOLD_ACCENT, true)
+
+				local giftImg = CreateAssetImage(card, UDim2.fromOffset(68, 68), UDim2.new(0.5, 0, 0, 28), "ui_daily_giftbox", Enum.ScaleType.Fit)
+				giftImg.AnchorPoint = Vector2.new(0.5, 0)
+				if not isCurrent and not isPast then
+					giftImg.ImageColor3 = Color3.fromRGB(168, 182, 210)
+				end
+
+				CreateLabel(card, UDim2.new(1, -12, 0, 18), UDim2.fromOffset(6, 98), rCfg.RewardName, 12, TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
+				CreateLabel(card, UDim2.new(1, -12, 0, 16), UDim2.fromOffset(6, 116), rCfg.AmountText, 11, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
+
+				if claimable then
+					local cBtn, cLbl = CreateAssetButton(card, UDim2.new(1, -20, 0, 34), UDim2.fromOffset(10, 138), "กดรับของ!", "btn_green", Color3.fromRGB(255, 255, 255), 12)
+					local clicked = false
+					cBtn.Activated:Connect(function()
+						if clicked then return end
+						clicked = true
+						cLbl.Text = "กำลังรับ..."
+						if Callbacks.OnClaimDailyReward then
+							Callbacks.OnClaimDailyReward()
+						end
+					end)
+				else
+					CreateLabel(card, UDim2.new(1, -16, 0, 26), UDim2.fromOffset(8, 142), isPast and "เช็กชื่อสำเร็จแล้ว" or "ล็อกอินต่อเนื่องเพื่อรับ", 10, TEXT_MUTED, false, Enum.TextXAlignment.Center)
+				end
 			end
 		end
 
-		local qStates = CurrentProfile.Quests or {}
-		for _, qKey in ipairs(BettaConfig.QuestOrder) do
-			local qCfg = BettaConfig.Quests[qKey]
-			local qSt = qStates[qKey] or { Progress = 0 }
-			local prog = math.min(qCfg.Target, qSt.Progress or 0)
-			local done = (prog >= qCfg.Target)
+		-- Day 7 Grand Chest Showcase Card (ui_day7_chest + btn_gold!)
+		local d7 = rewards[7] or { Title = "วันที่ 7 พิเศษ!", RewardName = "ไข่ปลากัดหายาก", AmountText = "สุ่มปลากัด Rare+ ฟรี!" }
+		local d7Ready = (curDay == 7) and canClaimToday
+		local d7Card = Instance.new("Frame")
+		d7Card.Size = UDim2.fromOffset(292, 372)
+		d7Card.Position = UDim2.fromOffset(530, 58)
+		d7Card.BackgroundColor3 = Color3.fromRGB(28, 36, 68)
+		d7Card.BorderSizePixel = 0
+		d7Card.Parent = root
+		AddCorner(d7Card, 16)
+		AddStroke(d7Card, GOLD_ACCENT, 2.2, 0.1)
+		AddGradient(d7Card, Color3.fromRGB(44, 54, 96), Color3.fromRGB(18, 24, 46), 90)
 
-			local card = Instance.new("Frame")
-			card.Size = UDim2.new(1, -8, 0, 76)
-			card.BackgroundColor3 = GLASS_CARD
-			card.BorderSizePixel = 0
-			card.Parent = ModalScroll
-			AddCorner(card, 12)
-			AddStroke(card, done and GOLD_ACCENT or BORDER_SOFT, 1.3, 0.22)
+		CreateLabel(d7Card, UDim2.new(1, -20, 0, 26), UDim2.fromOffset(10, 12), "รางวัลใหญ่ประจำวันที่ 7!", 16, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
+		CreateLabel(d7Card, UDim2.new(1, -20, 0, 18), UDim2.fromOffset(10, 38), d7Ready and "สถานะ: รับได้ทันที!" or string.format("ความคืบหน้า: วันที่ %d / 7", curDay), 12, d7Ready and Color3.fromRGB(112, 248, 168) or Color3.fromRGB(165, 224, 255), true, Enum.TextXAlignment.Center)
 
-			CreateLabel(card, UDim2.new(1, -185, 0, 22), UDim2.fromOffset(14, 10), string.format("%s (%d / %d)", qCfg.Title, prog, qCfg.Target), 14, TEXT_PRIMARY, true)
-			CreateLabel(card, UDim2.new(1, -185, 0, 18), UDim2.fromOffset(14, 34), string.format("รางวัล: +%d เหรียญ · +%d แต้มดาว", qCfg.RewardCoins, qCfg.RewardPoints), 12, GOLD_ACCENT, false)
-			local _, pFill = CreateBar(card, UDim2.new(1, -190, 0, 12), UDim2.fromOffset(14, 56), done and Color3.fromRGB(64, 224, 138) or Color3.fromRGB(64, 152, 245))
-			pFill.Size = UDim2.fromScale(math.clamp(prog / math.max(1, qCfg.Target), 0, 1), 1)
+		local chestImg = CreateAssetImage(d7Card, UDim2.fromOffset(146, 146), UDim2.new(0.5, 0, 0, 66), "ui_day7_chest", Enum.ScaleType.Fit)
+		chestImg.AnchorPoint = Vector2.new(0.5, 0)
 
-			local btn = CreateButton(card, UDim2.fromOffset(140, 40), UDim2.new(1, -154, 0.5, -20), done and "รับรางวัล!" or "กำลังทำ...", done and Color3.fromRGB(46, 182, 108) or GLASS_SOFT, nil, 13, 10)
-			btn.MouseButton1Click:Connect(function()
-				if done and Callbacks.OnClaimQuest then Callbacks.OnClaimQuest(qKey) end
+		CreateLabel(d7Card, UDim2.new(1, -24, 0, 24), UDim2.fromOffset(12, 220), "ไข่ปลากัดหายาก + 1,500 เหรียญ", 15, Color3.fromRGB(255, 236, 138), true, Enum.TextXAlignment.Center)
+		local subD7 = CreateLabel(d7Card, UDim2.new(1, -28, 0, 42), UDim2.fromOffset(14, 246), "การันตีสุ่มปลากัดระดับ หายาก (Rare) ขึ้นไป จนถึง มังกรทองเทพเจ้า พร้อมฉากเปิดไข่สุดอลังการ!", 11, TEXT_PRIMARY, false, Enum.TextXAlignment.Center)
+		subD7.TextWrapped = true
+
+		local d7BtnTxt = d7Ready and "เปิดหีบรับไข่หายาก!" or string.format("สะสมให้ครบวันที่ 7 (%d/7)", curDay)
+		local d7Btn, d7Lbl = CreateAssetButton(d7Card, UDim2.new(1, -32, 0, 50), UDim2.fromOffset(16, 304), d7BtnTxt, d7Ready and "btn_gold" or "btn_blue", d7Ready and Color3.fromRGB(32, 20, 6) or Color3.fromRGB(255, 255, 255), 13)
+		local d7Clicked = false
+		d7Btn.Activated:Connect(function()
+			if not d7Ready then
+				BettaUI.ShowToast(string.format("เช็กชื่อให้ครบ 7 วันเพื่อเปิดหีบรางวัลใหญ่นะ! (ตอนนี้วันที่ %d/7)", curDay), true)
+				return
+			end
+			if d7Clicked then return end
+			d7Clicked = true
+			d7Lbl.Text = "กำลังเปิดหีบ..."
+			if Callbacks.OnClaimDailyReward then
+				Callbacks.OnClaimDailyReward()
+			end
+		end)
+
+	elseif CurrentTab == "FishIndex" then
+		-- Page 7 Official Betta Index / Species Collection Book (Dark silhouette for undiscovered, Star Gem milestones!)
+		local discovered = CurrentProfile.DiscoveredSpecies or {}
+		local claimedIdx = CurrentProfile.ClaimedIndexRewards or {}
+		local order = BettaConfig.SpeciesOrder or {}
+		local foundCount = 0
+		for _, spKey in ipairs(order) do
+			if discovered[spKey] then
+				foundCount += 1
+			end
+		end
+
+		local root = Instance.new("Frame")
+		root.Size = UDim2.fromOffset(824, 496)
+		root.BackgroundTransparency = 1
+		root.Parent = ModalScroll
+
+		local headerBar = Instance.new("Frame")
+		headerBar.Size = UDim2.fromOffset(822, 52)
+		headerBar.BackgroundColor3 = Color3.fromRGB(16, 28, 54)
+		headerBar.BorderSizePixel = 0
+		headerBar.Parent = root
+		AddCorner(headerBar, 12)
+		AddStroke(headerBar, Color3.fromRGB(88, 198, 255), 1.4, 0.22)
+		CreateAssetImage(headerBar, UDim2.fromOffset(38, 38), UDim2.fromOffset(10, 7), "nav_fish_book", Enum.ScaleType.Fit)
+		CreateLabel(headerBar, UDim2.fromOffset(360, 22), UDim2.fromOffset(56, 6), string.format("สมุดสะสมสายพันธุ์ปลากัด: ค้นพบแล้ว %d / %d สายพันธุ์", foundCount, #order), 14, GOLD_ACCENT, true)
+		CreateLabel(headerBar, UDim2.fromOffset(380, 18), UDim2.fromOffset(56, 28), "ค้นพบสายพันธุ์ใหม่จากการสุ่มไข่ เพาะพันธุ์ หรือร้านค้า เพื่อรับแต้มดาวคริสตัลฟรี!", 11, TEXT_MUTED, false)
+		local _, progFill = CreateBar(headerBar, UDim2.fromOffset(220, 16), UDim2.new(1, -236, 0.5, -8), Color3.fromRGB(64, 218, 148), string.format("%d%%", math.round((foundCount / math.max(1, #order)) * 100)), 11)
+		progFill.Size = UDim2.fromScale(math.clamp(foundCount / math.max(1, #order), 0, 1), 1)
+
+		local gridHolder = Instance.new("Frame")
+		gridHolder.Position = UDim2.fromOffset(0, 62)
+		gridHolder.Size = UDim2.fromOffset(822, 428)
+		gridHolder.BackgroundTransparency = 1
+		gridHolder.Parent = root
+
+		local gLayout = Instance.new("UIGridLayout")
+		gLayout.CellSize = UDim2.fromOffset(196, 206)
+		gLayout.CellPadding = UDim2.fromOffset(12, 12)
+		gLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		gLayout.Parent = gridHolder
+
+		for idx, spKey in ipairs(order) do
+			local spec = BettaConfig.Species[spKey]
+			if spec then
+				local isFound = (discovered[spKey] == true)
+				local isClaimed = (claimedIdx[spKey] == true)
+				local rColor, rName = GetRarityColor(spec.DefaultRarity)
+				local rewardStars = spec.IndexReward or 60
+
+				local card = Instance.new("Frame")
+				card.LayoutOrder = idx
+				card.BackgroundColor3 = isFound and GLASS_CARD or Color3.fromRGB(14, 20, 34)
+				card.BorderSizePixel = 0
+				card.Parent = gridHolder
+				AddCorner(card, 14)
+				AddStroke(card, isFound and rColor or Color3.fromRGB(52, 64, 92), 1.5, 0.18)
+
+				local rBadge = CreateLabel(card, UDim2.fromOffset(78, 18), UDim2.fromOffset(8, 8), rName, 10, Color3.fromRGB(14, 18, 26), true, Enum.TextXAlignment.Center)
+				rBadge.BackgroundTransparency = 0
+				rBadge.BackgroundColor3 = isFound and rColor or Color3.fromRGB(92, 104, 128)
+				AddCorner(rBadge, 6)
+
+				CreateLabel(card, UDim2.fromOffset(92, 18), UDim2.new(1, -100, 0, 8), isFound and "ค้นพบแล้ว" or "ยังไม่พบ", 10, isFound and Color3.fromRGB(118, 248, 172) or TEXT_MUTED, true, Enum.TextXAlignment.Right)
+
+				local vpBox = Instance.new("Frame")
+				vpBox.Size = UDim2.new(1, -16, 0, 82)
+				vpBox.Position = UDim2.fromOffset(8, 30)
+				vpBox.BackgroundColor3 = Color3.fromRGB(10, 16, 30)
+				vpBox.BorderSizePixel = 0
+				vpBox.Parent = card
+				AddCorner(vpBox, 10)
+
+				local vp = Instance.new("ViewportFrame")
+				vp.Size = UDim2.fromScale(1, 1)
+				vp.BackgroundTransparency = 1
+				vp.Parent = vpBox
+				local sigCol = spec.SignatureColor or SHOP_SPECIES_COLORS[spKey] or { R = 220, G = 70, B = 90 }
+				PopulateViewport(vp, { Name = spKey, Species = spKey, Color = sigCol }, 0.98, 118, isFound)
+				if not isFound then
+					-- Dark shadow silhouette for undiscovered species (Page 7 rule!)
+					vp.Ambient = Color3.fromRGB(0, 0, 0)
+					vp.LightColor = Color3.fromRGB(0, 0, 0)
+					vp.ImageColor3 = Color3.fromRGB(18, 26, 44)
+				end
+
+				CreateLabel(card, UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 116), isFound and spec.Name or "??? สายพันธุ์ปริศนา", 12, isFound and TEXT_PRIMARY or TEXT_MUTED, true)
+				CreateLabel(card, UDim2.new(1, -16, 0, 16), UDim2.fromOffset(8, 136), isFound and string.format("HP %d · กัด %d · เร็ว %d", spec.BaseStats.HP, spec.BaseStats.ATK, spec.BaseStats.SPD) or "สุ่มไข่หรือผสมพันธุ์เพื่อปลดล็อก", 10, TEXT_MUTED, false)
+
+				if isFound and not isClaimed then
+					local claimRow = Instance.new("Frame")
+					claimRow.Size = UDim2.new(1, -16, 0, 38)
+					claimRow.Position = UDim2.fromOffset(8, 158)
+					claimRow.BackgroundTransparency = 1
+					claimRow.Parent = card
+					local cBtn, cLbl = CreateAssetButton(claimRow, UDim2.fromScale(1, 1), UDim2.new(), string.format("รับ +%d แต้มดาว", rewardStars), "btn_gold", Color3.fromRGB(32, 20, 6), 12)
+					CreateAssetImage(cBtn, UDim2.fromOffset(20, 20), UDim2.fromOffset(8, 9), "icon_star_gem", Enum.ScaleType.Fit, 5)
+					local busy = false
+					cBtn.Activated:Connect(function()
+						if busy then return end
+						busy = true
+						cLbl.Text = "กำลังรับ..."
+						if Callbacks.OnClaimIndexReward then
+							Callbacks.OnClaimIndexReward(spKey)
+						end
+					end)
+				else
+					local statusLbl = CreateLabel(card, UDim2.new(1, -16, 0, 32), UDim2.fromOffset(8, 162), isClaimed and string.format("รับโบนัส +%d แต้มดาวแล้ว ✓", rewardStars) or string.format("รางวัลค้นพบ: +%d แต้มดาว", rewardStars), 11, isClaimed and Color3.fromRGB(98, 236, 162) or Color3.fromRGB(148, 218, 255), true, Enum.TextXAlignment.Center)
+					statusLbl.BackgroundTransparency = 0.25
+					statusLbl.BackgroundColor3 = Color3.fromRGB(12, 20, 38)
+					AddCorner(statusLbl, 8)
+				end
+			end
+		end
+
+	elseif CurrentTab == "SettingsCodes" then
+		-- Page 8 Official Audio/Graphics Settings & Promo Code Redemption Screen
+		local st = CurrentProfile.Settings or { SoundVolume = 80, LowFX = false, ShowHelper = true }
+		local curVol = math.clamp(math.floor(tonumber(st.SoundVolume) or 80), 0, 100)
+		local lowFX = (st.LowFX == true)
+		local showHelp = (st.ShowHelper ~= false)
+
+		local root = Instance.new("Frame")
+		root.Size = UDim2.fromOffset(824, 434)
+		root.BackgroundTransparency = 1
+		root.Parent = ModalScroll
+
+		-- Left Panel: Audio & Mobile FX Settings
+		local setCard = Instance.new("Frame")
+		setCard.Size = UDim2.fromOffset(404, 428)
+		setCard.Position = UDim2.fromOffset(0, 0)
+		setCard.BackgroundColor3 = Color3.fromRGB(16, 28, 54)
+		setCard.BorderSizePixel = 0
+		setCard.Parent = root
+		AddCorner(setCard, 16)
+		AddStroke(setCard, BORDER_SOFT, 1.5, 0.2)
+
+		CreateAssetImage(setCard, UDim2.fromOffset(36, 36), UDim2.fromOffset(14, 12), "nav_settings_gear", Enum.ScaleType.Fit)
+		CreateLabel(setCard, UDim2.new(1, -68, 0, 24), UDim2.fromOffset(58, 14), "ตั้งค่าเสียงและเอฟเฟกต์กราฟิก", 15, GOLD_ACCENT, true)
+		CreateLabel(setCard, UDim2.new(1, -68, 0, 16), UDim2.fromOffset(58, 36), "เปลี่ยนผลทันทีและบันทึกติดโปรไฟล์อัตโนมัติ", 11, TEXT_MUTED, false)
+
+		CreateLabel(setCard, UDim2.new(1, -32, 0, 22), UDim2.fromOffset(16, 70), string.format("ระดับเสียงในเกม: %d%%", curVol), 13, TEXT_PRIMARY, true)
+		local _, volFill = CreateBar(setCard, UDim2.new(1, -32, 0, 16), UDim2.fromOffset(16, 96), Color3.fromRGB(64, 192, 255))
+		volFill.Size = UDim2.fromScale(curVol / 100, 1)
+
+		for idx, vPct in ipairs({ 0, 25, 50, 75, 100 }) do
+			local active = (curVol == vPct)
+			local vBtn = CreateButton(setCard, UDim2.fromOffset(68, 32), UDim2.fromOffset(16 + (idx - 1) * 76, 120), string.format("%d%%", vPct), active and GOLD_ACCENT or GLASS_SOFT, active and Color3.fromRGB(18, 20, 28) or TEXT_PRIMARY, 12, 8)
+			vBtn.MouseButton1Click:Connect(function()
+				local nextSettings = { SoundVolume = vPct, LowFX = lowFX, ShowHelper = showHelp }
+				if CurrentProfile then CurrentProfile.Settings = nextSettings end
+				if Callbacks.OnSaveSettings then Callbacks.OnSaveSettings(nextSettings) end
+				RebuildModalContent(true)
 			end)
 		end
 
-		local giftBox = Instance.new("Frame")
-		giftBox.Size = UDim2.new(1, -8, 0, 64)
-		giftBox.BackgroundColor3 = Color3.fromRGB(22, 38, 62)
-		giftBox.BorderSizePixel = 0
-		giftBox.Parent = ModalScroll
-		AddCorner(giftBox, 12)
-		AddStroke(giftBox, Color3.fromRGB(82, 172, 248), 1.2, 0.2)
+		CreateLabel(setCard, UDim2.new(1, -32, 0, 22), UDim2.fromOffset(16, 174), "ลดแสงหมุนและอนุภาค (ลื่นไหลสำหรับมือถือ)", 13, TEXT_PRIMARY, true)
+		CreateLabel(setCard, UDim2.new(1, -32, 0, 18), UDim2.fromOffset(16, 196), lowFX and "สถานะ: เปิดโหมดประหยัดกราฟิกอยู่" or "สถานะ: แสดงเอฟเฟกต์แสงและอนุภาคเต็มรูปแบบ", 11, TEXT_MUTED, false)
+		local fxBtn = CreateAssetButton(setCard, UDim2.new(1, -32, 0, 44), UDim2.fromOffset(16, 220), lowFX and "เปิดโหมดลื่นไหลอยู่ (กดเพื่อปิด)" or "เปิดโหมดประหยัดเอฟเฟกต์มือถือ", lowFX and "btn_green" or "btn_blue", Color3.fromRGB(255, 255, 255), 12)
+		fxBtn.Activated:Connect(function()
+			local nextSettings = { SoundVolume = curVol, LowFX = not lowFX, ShowHelper = showHelp }
+			if CurrentProfile then CurrentProfile.Settings = nextSettings end
+			if Callbacks.OnSaveSettings then Callbacks.OnSaveSettings(nextSettings) end
+			RebuildModalContent(true)
+		end)
 
-		local targetBettaId = GiftSelectedBettaId or CurrentProfile.EquippedBettaId
-		local targetBetta = targetBettaId and CurrentProfile.Bettas[targetBettaId]
-		CreateLabel(giftBox, UDim2.new(1, -24, 0, 24), UDim2.fromOffset(14, 10), "ส่งปลากัดเป็นของขวัญให้เพื่อนในหมู่บ้าน", 14, Color3.fromRGB(152, 226, 255), true)
-		CreateLabel(giftBox, UDim2.new(1, -24, 0, 18), UDim2.fromOffset(14, 36), "ปลากัดที่จะส่ง (ตัวหลักของคุณ): " .. (targetBetta and targetBetta.Name or "-"), 12, TEXT_MUTED, false)
+		CreateLabel(setCard, UDim2.new(1, -32, 0, 22), UDim2.fromOffset(16, 284), "แถบคำแนะนำวิธีเล่นเหนือเมนูด้านล่าง", 13, TEXT_PRIMARY, true)
+		local helpBtn = CreateAssetButton(setCard, UDim2.new(1, -32, 0, 44), UDim2.fromOffset(16, 312), showHelp and "กำลังแสดงคำแนะนำ (กดเพื่อซ่อน)" or "ซ่อนคำแนะนำอยู่ (กดเพื่อแสดง)", showHelp and "btn_green" or "btn_blue", Color3.fromRGB(255, 255, 255), 12)
+		helpBtn.Activated:Connect(function()
+			IsHelperHidden = false
+			local nextSettings = { SoundVolume = curVol, LowFX = lowFX, ShowHelper = not showHelp }
+			if CurrentProfile then CurrentProfile.Settings = nextSettings end
+			if Callbacks.OnSaveSettings then Callbacks.OnSaveSettings(nextSettings) end
+			RenderHeaderAndPanel()
+			RebuildModalContent(true)
+		end)
 
-		local others = 0
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer then
-				others += 1
-				local row = Instance.new("Frame")
-				row.Size = UDim2.new(1, -8, 0, 52)
-				row.BackgroundColor3 = GLASS_CARD
-				row.BorderSizePixel = 0
-				row.Parent = ModalScroll
-				AddCorner(row, 11)
-				CreateLabel(row, UDim2.new(1, -168, 0, 22), UDim2.fromOffset(14, 15), plr.DisplayName .. " (@" .. plr.Name .. ")", 13, TEXT_PRIMARY, true)
-				local sendBtn = CreateButton(row, UDim2.fromOffset(138, 34), UDim2.new(1, -152, 0.5, -17), "ส่งปลาให้เพื่อน", Color3.fromRGB(58, 136, 236), nil, 12, 9)
-				sendBtn.MouseButton1Click:Connect(function()
-					if targetBetta and Callbacks.OnGiftBetta then
-						Callbacks.OnGiftBetta(plr.UserId, targetBetta.Id)
-					end
-				end)
+		-- Right Panel: Promo Code Redemption (icon_promo_ticket + TextBox + btn_gold!)
+		local codeCard = Instance.new("Frame")
+		codeCard.Size = UDim2.fromOffset(408, 428)
+		codeCard.Position = UDim2.fromOffset(416, 0)
+		codeCard.BackgroundColor3 = Color3.fromRGB(16, 28, 54)
+		codeCard.BorderSizePixel = 0
+		codeCard.Parent = root
+		AddCorner(codeCard, 16)
+		AddStroke(codeCard, GOLD_ACCENT, 1.5, 0.2)
+
+		CreateAssetImage(codeCard, UDim2.fromOffset(48, 48), UDim2.fromOffset(14, 10), "icon_promo_ticket", Enum.ScaleType.Fit)
+		CreateLabel(codeCard, UDim2.new(1, -76, 0, 24), UDim2.fromOffset(68, 14), "แลกโค้ดของขวัญหมู่บ้าน", 15, GOLD_ACCENT, true)
+		CreateLabel(codeCard, UDim2.new(1, -76, 0, 18), UDim2.fromOffset(68, 36), "กรอกรหัสคูปองเพื่อรับเหรียญ แต้มดาว และอาหารฟรี!", 11, TEXT_MUTED, false)
+
+		local inputRow = Instance.new("Frame")
+		inputRow.Size = UDim2.new(1, -32, 0, 48)
+		inputRow.Position = UDim2.fromOffset(16, 82)
+		inputRow.BackgroundColor3 = Color3.fromRGB(10, 18, 34)
+		inputRow.BorderSizePixel = 0
+		inputRow.Parent = codeCard
+		AddCorner(inputRow, 12)
+		AddStroke(inputRow, Color3.fromRGB(88, 152, 238), 1.4, 0.2)
+
+		CreateAssetImage(inputRow, UDim2.fromOffset(32, 32), UDim2.fromOffset(10, 8), "icon_promo_ticket", Enum.ScaleType.Fit)
+
+		local codeBox = Instance.new("TextBox")
+		codeBox.Name = "PromoCodeInput"
+		codeBox.Size = UDim2.new(1, -54, 1, -8)
+		codeBox.Position = UDim2.fromOffset(48, 4)
+		codeBox.BackgroundTransparency = 1
+		codeBox.ClearTextOnFocus = false
+		codeBox.Font = Enum.Font.GothamBold
+		codeBox.TextSize = 14
+		codeBox.TextColor3 = Color3.fromRGB(255, 248, 214)
+		codeBox.PlaceholderColor3 = Color3.fromRGB(122, 146, 182)
+		codeBox.PlaceholderText = "พิมพ์โค้ดที่นี่ เช่น BETTAVILLAGE"
+		codeBox.Text = LastTypedPromoCode
+		codeBox.TextXAlignment = Enum.TextXAlignment.Left
+		codeBox.Parent = inputRow
+
+		codeBox:GetPropertyChangedSignal("Text"):Connect(function()
+			LastTypedPromoCode = codeBox.Text
+		end)
+
+		local redeemBtnTxt = RedeemPending and "กำลังตรวจสอบ..." or "แลกโค้ดรับของขวัญ!"
+		local redeemBtn, redeemLbl = CreateAssetButton(codeCard, UDim2.new(1, -32, 0, 48), UDim2.fromOffset(16, 142), redeemBtnTxt, RedeemPending and "btn_blue" or "btn_gold", RedeemPending and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(32, 20, 6), 14)
+
+		local feedbackBox = Instance.new("Frame")
+		feedbackBox.Size = UDim2.new(1, -32, 0, 68)
+		feedbackBox.Position = UDim2.fromOffset(16, 204)
+		feedbackBox.BackgroundColor3 = Color3.fromRGB(12, 20, 38)
+		feedbackBox.BorderSizePixel = 0
+		feedbackBox.Parent = codeCard
+		AddCorner(feedbackBox, 11)
+		AddStroke(feedbackBox, PromoFeedbackColor or BORDER_SOFT, 1.2, 0.25)
+
+		local fbLbl = CreateLabel(
+			feedbackBox,
+			UDim2.new(1, -20, 1, -12),
+			UDim2.fromOffset(10, 6),
+			(PromoFeedbackMsg ~= "") and PromoFeedbackMsg or "สถานะพร้อมแลกโค้ด — พิมพ์โค้ดด้านบนแล้วกดปุ่มสีทองได้เลย!",
+			12,
+			PromoFeedbackColor or TEXT_MUTED,
+			true,
+			Enum.TextXAlignment.Center
+		)
+		fbLbl.TextWrapped = true
+
+		redeemBtn.Activated:Connect(function()
+			if RedeemPending then
+				return
 			end
+			local typed = codeBox.Text or ""
+			LastTypedPromoCode = typed
+			if string.gsub(typed, "%s+", "") == "" then
+				PromoFeedbackMsg = "กรุณาพิมพ์รหัสโค้ดก่อนกดปุ่มแลกโค้ดนะ!"
+				PromoFeedbackColor = Color3.fromRGB(255, 168, 118)
+				RebuildModalContent(true)
+				return
+			end
+			RedeemPending = true
+			redeemLbl.Text = "กำลังตรวจสอบ..."
+			fbLbl.Text = "กำลังตรวจสอบ..."
+			fbLbl.TextColor3 = Color3.fromRGB(148, 224, 255)
+			if Callbacks.OnRedeemCode then
+				Callbacks.OnRedeemCode(typed)
+			end
+		end)
+
+		local hintBox = Instance.new("Frame")
+		hintBox.Size = UDim2.new(1, -32, 0, 122)
+		hintBox.Position = UDim2.fromOffset(16, 288)
+		hintBox.BackgroundColor3 = Color3.fromRGB(14, 24, 46)
+		hintBox.BorderSizePixel = 0
+		hintBox.Parent = codeCard
+		AddCorner(hintBox, 12)
+		CreateLabel(hintBox, UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 8), "โค้ดฉลองเปิดหมู่บ้าน (แตะเพื่อกรอกอัตโนมัติ):", 12, GOLD_ACCENT, true)
+		for idx, sampleCode in ipairs({ "BETTAVILLAGE", "THAI2026", "SUPERFISH", "GOLDENJAR" }) do
+			local cx = ((idx - 1) % 2) * 182 + 10
+			local cy = math.floor((idx - 1) / 2) * 40 + 36
+			local used = CurrentProfile.RedeemedCodes and CurrentProfile.RedeemedCodes[sampleCode]
+			local chip = CreateButton(hintBox, UDim2.fromOffset(174, 32), UDim2.fromOffset(cx, cy), used and (sampleCode .. " ✓") or sampleCode, used and Color3.fromRGB(36, 76, 58) or GLASS_SOFT, used and Color3.fromRGB(132, 238, 178) or TEXT_PRIMARY, 11, 8)
+			chip.MouseButton1Click:Connect(function()
+				LastTypedPromoCode = sampleCode
+				codeBox.Text = sampleCode
+			end)
 		end
-		if others == 0 then
-			local emptyRow = Instance.new("Frame")
-			emptyRow.Size = UDim2.new(1, -8, 0, 46)
-			emptyRow.BackgroundColor3 = GLASS_CARD
-			emptyRow.BorderSizePixel = 0
-			emptyRow.Parent = ModalScroll
-			AddCorner(emptyRow, 11)
-			CreateLabel(emptyRow, UDim2.new(1, -24, 1, 0), UDim2.fromOffset(14, 0), "ตอนนี้ยังไม่มีเพื่อนคนอื่นในเซิร์ฟเวอร์", 12, TEXT_MUTED, false)
+
+	elseif CurrentTab == "QuestsTrade" then
+		-- Page 4 Official Quest & Leaderboard Sub-Tabs ("ภารกิจ" & "อันดับ")
+		local subBar = Instance.new("Frame")
+		subBar.Size = UDim2.new(1, -8, 0, 42)
+		subBar.BackgroundTransparency = 1
+		subBar.Parent = ModalScroll
+
+		local qTabBtn = CreateAssetButton(subBar, UDim2.fromOffset(220, 38), UDim2.fromOffset(0, 2), "ภารกิจหมู่บ้าน", (QuestSubTab == "Quests") and "btn_gold" or "btn_blue", (QuestSubTab == "Quests") and Color3.fromRGB(32, 20, 6) or Color3.fromRGB(255, 255, 255), 13)
+		local lTabBtn = CreateAssetButton(subBar, UDim2.fromOffset(220, 38), UDim2.fromOffset(232, 2), "อันดับเจ้าสังเวียน", (QuestSubTab == "Leaderboard") and "btn_gold" or "btn_blue", (QuestSubTab == "Leaderboard") and Color3.fromRGB(32, 20, 6) or Color3.fromRGB(255, 255, 255), 13)
+		qTabBtn.Activated:Connect(function()
+			QuestSubTab = "Quests"
+			RebuildModalContent(false)
+		end)
+		lTabBtn.Activated:Connect(function()
+			QuestSubTab = "Leaderboard"
+			RebuildModalContent(false)
+		end)
+
+		if QuestSubTab == "Leaderboard" then
+			local lbCard = Instance.new("Frame")
+			local rowCount = math.max(1, math.min(8, #LeaderboardEntries))
+			lbCard.Size = UDim2.new(1, -8, 0, 56 + rowCount * 30)
+			lbCard.BackgroundColor3 = Color3.fromRGB(18, 30, 54)
+			lbCard.BorderSizePixel = 0
+			lbCard.Parent = ModalScroll
+			AddCorner(lbCard, 13)
+			AddStroke(lbCard, GOLD_ACCENT, 1.5, 0.18)
+
+			CreateAssetImage(lbCard, UDim2.fromOffset(28, 28), UDim2.fromOffset(12, 10), "nav_quests", Enum.ScaleType.Fit)
+			CreateLabel(lbCard, UDim2.new(1, -56, 0, 26), UDim2.fromOffset(46, 11), "ทำเนียบเจ้าสังเวียน · อันดับผู้เล่นสูงสุดในเซิร์ฟเวอร์", 14, GOLD_ACCENT, true)
+			if #LeaderboardEntries == 0 then
+				CreateLabel(lbCard, UDim2.new(1, -24, 0, 24), UDim2.fromOffset(14, 44), "กำลังโหลดอันดับผู้เล่น...", 12, TEXT_MUTED, false)
+			else
+				for idx = 1, rowCount do
+					local ent = LeaderboardEntries[idx]
+					local rankCol = (idx == 1) and GOLD_ACCENT or ((idx == 2) and Color3.fromRGB(215, 228, 246) or ((idx == 3) and Color3.fromRGB(238, 156, 88) or TEXT_PRIMARY))
+					local lineTxt = string.format("#%d  %s  ·  %s  (%d RP | ชนะ %d ครั้ง)", idx, tostring(ent.DisplayName or "ผู้เล่น"), BettaConfig.GetRankTitle(ent.RankPoints), ent.RankPoints or 1000, ent.Wins or 0)
+					CreateLabel(lbCard, UDim2.new(1, -28, 0, 24), UDim2.fromOffset(16, 44 + (idx - 1) * 28), lineTxt, 13, rankCol, idx <= 3)
+				end
+			end
+		else
+			local qStates = CurrentProfile.Quests or {}
+			for _, qKey in ipairs(BettaConfig.QuestOrder) do
+				local qCfg = BettaConfig.Quests[qKey]
+				local qSt = qStates[qKey] or { Progress = 0 }
+				local prog = math.min(qCfg.Target, qSt.Progress or 0)
+				local done = (prog >= qCfg.Target)
+
+				local card = Instance.new("Frame")
+				card.Size = UDim2.new(1, -8, 0, 80)
+				card.BackgroundColor3 = GLASS_CARD
+				card.BorderSizePixel = 0
+				card.Parent = ModalScroll
+				AddCorner(card, 12)
+				AddStroke(card, done and GOLD_ACCENT or BORDER_SOFT, 1.3, 0.22)
+
+				CreateLabel(card, UDim2.new(1, -195, 0, 22), UDim2.fromOffset(14, 8), string.format("%s (%d / %d)", qCfg.Title, prog, qCfg.Target), 14, TEXT_PRIMARY, true)
+				CreateAssetImage(card, UDim2.fromOffset(18, 18), UDim2.fromOffset(14, 33), "icon_coin_gold", Enum.ScaleType.Fit)
+				CreateLabel(card, UDim2.fromOffset(92, 18), UDim2.fromOffset(36, 33), string.format("+%d", qCfg.RewardCoins), 12, GOLD_ACCENT, true)
+				CreateAssetImage(card, UDim2.fromOffset(18, 18), UDim2.fromOffset(118, 33), "icon_star_gem", Enum.ScaleType.Fit)
+				CreateLabel(card, UDim2.fromOffset(110, 18), UDim2.fromOffset(140, 33), string.format("+%d แต้มดาว", qCfg.RewardPoints), 12, Color3.fromRGB(148, 226, 255), true)
+
+				local _, pFill = CreateBar(card, UDim2.new(1, -200, 0, 12), UDim2.fromOffset(14, 58), done and Color3.fromRGB(64, 224, 138) or Color3.fromRGB(64, 152, 245))
+				pFill.Size = UDim2.fromScale(math.clamp(prog / math.max(1, qCfg.Target), 0, 1), 1)
+
+				if done then
+					local claimBtn = CreateAssetButton(card, UDim2.fromOffset(148, 42), UDim2.new(1, -162, 0.5, -21), "รับรางวัล!", "btn_green", Color3.fromRGB(255, 255, 255), 13)
+					claimBtn.Activated:Connect(function()
+						if Callbacks.OnClaimQuest then Callbacks.OnClaimQuest(qKey) end
+					end)
+				else
+					local waitLbl = CreateLabel(card, UDim2.fromOffset(148, 36), UDim2.new(1, -162, 0.5, -18), string.format("ความคืบหน้า %d/%d", prog, qCfg.Target), 11, TEXT_MUTED, true, Enum.TextXAlignment.Center)
+					waitLbl.BackgroundTransparency = 0.25
+					waitLbl.BackgroundColor3 = Color3.fromRGB(14, 22, 40)
+					AddCorner(waitLbl, 9)
+				end
+			end
+
+			local giftBox = Instance.new("Frame")
+			giftBox.Size = UDim2.new(1, -8, 0, 64)
+			giftBox.BackgroundColor3 = Color3.fromRGB(22, 38, 62)
+			giftBox.BorderSizePixel = 0
+			giftBox.Parent = ModalScroll
+			AddCorner(giftBox, 12)
+			AddStroke(giftBox, Color3.fromRGB(82, 172, 248), 1.2, 0.2)
+
+			local targetBettaId = GiftSelectedBettaId or CurrentProfile.EquippedBettaId
+			local targetBetta = targetBettaId and CurrentProfile.Bettas[targetBettaId]
+			CreateLabel(giftBox, UDim2.new(1, -24, 0, 24), UDim2.fromOffset(14, 10), "ส่งปลากัดเป็นของขวัญให้เพื่อนในหมู่บ้าน", 14, Color3.fromRGB(152, 226, 255), true)
+			CreateLabel(giftBox, UDim2.new(1, -24, 0, 18), UDim2.fromOffset(14, 36), "ปลากัดที่จะส่ง (ตัวหลักของคุณ): " .. (targetBetta and targetBetta.Name or "-"), 12, TEXT_MUTED, false)
+
+			local others = 0
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer then
+					others += 1
+					local row = Instance.new("Frame")
+					row.Size = UDim2.new(1, -8, 0, 52)
+					row.BackgroundColor3 = GLASS_CARD
+					row.BorderSizePixel = 0
+					row.Parent = ModalScroll
+					AddCorner(row, 11)
+					CreateLabel(row, UDim2.new(1, -168, 0, 22), UDim2.fromOffset(14, 15), plr.DisplayName .. " (@" .. plr.Name .. ")", 13, TEXT_PRIMARY, true)
+					local sendBtn = CreateAssetButton(row, UDim2.fromOffset(142, 36), UDim2.new(1, -154, 0.5, -18), "ส่งปลาให้เพื่อน", "btn_blue", Color3.fromRGB(255, 255, 255), 12)
+					sendBtn.Activated:Connect(function()
+						if targetBetta and Callbacks.OnGiftBetta then
+							Callbacks.OnGiftBetta(plr.UserId, targetBetta.Id)
+						end
+					end)
+				end
+			end
+			if others == 0 then
+				local emptyRow = Instance.new("Frame")
+				emptyRow.Size = UDim2.new(1, -8, 0, 46)
+				emptyRow.BackgroundColor3 = GLASS_CARD
+				emptyRow.BorderSizePixel = 0
+				emptyRow.Parent = ModalScroll
+				AddCorner(emptyRow, 11)
+				CreateLabel(emptyRow, UDim2.new(1, -24, 1, 0), UDim2.fromOffset(14, 0), "ตอนนี้ยังไม่มีเพื่อนคนอื่นในเซิร์ฟเวอร์", 12, TEXT_MUTED, false)
+			end
 		end
 	end
 
@@ -3073,8 +3903,37 @@ local function SetModalVisible(visible: boolean, tabName: string?)
 	SyncMenuMouseState()
 end
 
+local function CloseGachaReveal()
+	IsGachaOpen = false
+	GachaSunburstRef = nil
+	if GachaPreviewFish and GachaPreviewFish.Parent then
+		GachaPreviewFish:Destroy()
+	end
+	GachaPreviewFish = nil
+	if GachaBackdrop then
+		GachaBackdrop:ClearAllChildren()
+		GachaBackdrop.Visible = false
+	end
+	SyncMenuMouseState()
+end
+
+local function CloseMatchResultPopup()
+	IsMatchResultOpen = false
+	if MatchResultBackdrop then
+		MatchResultBackdrop:ClearAllChildren()
+		MatchResultBackdrop.Visible = false
+	end
+	SyncMenuMouseState()
+end
+
 function BettaUI.CloseTopMenu(): boolean
-	if IsDetailOpen then
+	if IsGachaOpen then
+		CloseGachaReveal()
+		return true
+	elseif IsMatchResultOpen then
+		CloseMatchResultPopup()
+		return true
+	elseif IsDetailOpen then
 		CloseProductDetail()
 		return true
 	elseif IsWheelOpen then
@@ -3225,7 +4084,7 @@ local function BuildMainHUD()
 	AddStroke(RightPanel, BORDER_SOFT, 1.4, 0.2)
 	AddGradient(RightPanel, Color3.fromRGB(22, 34, 58), Color3.fromRGB(11, 16, 28), 90)
 
-	-- CashGUI-inspired Glossy Coin Pill
+	-- CashGUI-inspired Glossy Coin Pill with Real 3D Coin Icon
 	local coinPill = Instance.new("Frame")
 	coinPill.AnchorPoint = Vector2.new(0, 0.5)
 	coinPill.Position = UDim2.fromOffset(10, 20)
@@ -3237,13 +4096,10 @@ local function BuildMainHUD()
 	AddStroke(coinPill, GOLD_ACCENT, 1.5, 0.15)
 	CurrencyLabels.CoinPill = coinPill
 
-	local coinIcon = CreateLabel(coinPill, UDim2.fromOffset(22, 22), UDim2.fromOffset(2, 2), "฿", 13, Color3.fromRGB(24, 18, 8), true, Enum.TextXAlignment.Center)
-	coinIcon.BackgroundTransparency = 0
-	coinIcon.BackgroundColor3 = GOLD_ACCENT
-	AddCorner(coinIcon, 11)
-	CurrencyLabels.Coins = CreateLabel(coinPill, UDim2.new(1, -32, 1, 0), UDim2.fromOffset(28, 0), "0", 14, GOLD_ACCENT, true)
+	CreateAssetImage(coinPill, UDim2.fromOffset(24, 24), UDim2.fromOffset(2, 1), "icon_coin_gold", Enum.ScaleType.Fit)
+	CurrencyLabels.Coins = CreateLabel(coinPill, UDim2.new(1, -32, 1, 0), UDim2.fromOffset(30, 0), "0", 14, GOLD_ACCENT, true)
 
-	-- Star-Points Pill
+	-- Star-Points Pill with Real Crystal Star Icon
 	local pointPill = Instance.new("Frame")
 	pointPill.AnchorPoint = Vector2.new(0, 0.5)
 	pointPill.Position = UDim2.fromOffset(10, 48)
@@ -3255,11 +4111,8 @@ local function BuildMainHUD()
 	AddStroke(pointPill, Color3.fromRGB(88, 198, 255), 1.4, 0.2)
 	CurrencyLabels.PointPill = pointPill
 
-	local starIcon = CreateLabel(pointPill, UDim2.fromOffset(20, 20), UDim2.fromOffset(2, 2), "★", 12, Color3.fromRGB(14, 20, 32), true, Enum.TextXAlignment.Center)
-	starIcon.BackgroundTransparency = 0
-	starIcon.BackgroundColor3 = Color3.fromRGB(88, 198, 255)
-	AddCorner(starIcon, 10)
-	CurrencyLabels.Points = CreateLabel(pointPill, UDim2.new(1, -28, 1, 0), UDim2.fromOffset(26, 0), "0", 13, Color3.fromRGB(148, 226, 255), true)
+	CreateAssetImage(pointPill, UDim2.fromOffset(22, 22), UDim2.fromOffset(2, 1), "icon_star_gem", Enum.ScaleType.Fit)
+	CurrencyLabels.Points = CreateLabel(pointPill, UDim2.new(1, -28, 1, 0), UDim2.fromOffset(28, 0), "0", 13, Color3.fromRGB(148, 226, 255), true)
 
 	CurrencyLabels.Rank = CreateLabel(RightPanel, UDim2.fromOffset(228, 16), UDim2.fromOffset(12, 62), "ยศ: มือใหม่", 11, Color3.fromRGB(185, 242, 198), true)
 
@@ -3301,16 +4154,97 @@ local function BuildMainHUD()
 		end)
 	end
 
-	-- Sport Cruiser Spawner & UIverse Emote Menu Quick Buttons!
-	local carQuick = CreateButton(RightBodyHolder, UDim2.fromOffset(111, 34), UDim2.fromOffset(12, 142), "เสกรถขับ [V]", Color3.fromRGB(228, 86, 52), nil, 12, 9)
-	carQuick.MouseButton1Click:Connect(function()
+	-- Sport Cruiser Spawner & UIverse Emote Menu Icon ImageButtons!
+	local function makeRightIconBtn(pos: UDim2, size: UDim2, iconKey: string, labelTxt: string, bgCol: Color3, onClick)
+		local b = Instance.new("ImageButton")
+		b.Position = pos
+		b.Size = size
+		b.BackgroundColor3 = bgCol
+		b.AutoButtonColor = false
+		b.BorderSizePixel = 0
+		b.Image = ""
+		b.Parent = RightBodyHolder
+		AddCorner(b, 9)
+		AddStroke(b, Color3.fromRGB(255, 255, 255), 1, 0.78)
+		local h, s, v = bgCol:ToHSV()
+		BindHoverTween(b, bgCol, Color3.fromHSV(h, math.max(0, s * 0.88), math.min(1, v * 1.15)))
+		CreateAssetImage(b, UDim2.fromOffset(26, 26), UDim2.fromOffset(4, 4), iconKey, Enum.ScaleType.Fit)
+		CreateLabel(b, UDim2.new(1, -34, 1, 0), UDim2.fromOffset(32, 0), labelTxt, 11, Color3.fromRGB(255, 255, 255), true)
+		b.Activated:Connect(onClick)
+		return b
+	end
+
+	makeRightIconBtn(UDim2.fromOffset(12, 142), UDim2.fromOffset(111, 34), "nav_car", "เสกรถ [V]", Color3.fromRGB(186, 62, 46), function()
 		if Callbacks.OnSpawnVehicle then Callbacks.OnSpawnVehicle() end
 	end)
 
-	local emoteQuick = CreateButton(RightBodyHolder, UDim2.fromOffset(111, 34), UDim2.fromOffset(129, 142), "ท่าเต้น [G]", Color3.fromRGB(178, 76, 228), nil, 12, 9)
-	emoteQuick.MouseButton1Click:Connect(function()
+	makeRightIconBtn(UDim2.fromOffset(129, 142), UDim2.fromOffset(111, 34), "nav_emote", "ท่าเต้น [G]", Color3.fromRGB(142, 58, 198), function()
 		BettaUI.ToggleEmoteMenu()
 	end)
+
+	-- Top-Left Simulator Quick Feature Dock (7-Day Rewards, Betta Index, Farm Upgrade, Quests, Settings & Codes)
+	local leftBar = Instance.new("Frame")
+	leftBar.Name = "LeftSimulatorIconColumn"
+	leftBar.Position = UDim2.fromOffset(12, 108)
+	leftBar.Size = UDim2.fromOffset(162, 262)
+	leftBar.BackgroundTransparency = 1
+	leftBar.Parent = ScreenGui
+	AttachResponsiveScale(leftBar)
+
+	local leftGrid = Instance.new("UIGridLayout")
+	leftGrid.CellSize = UDim2.fromOffset(74, 78)
+	leftGrid.CellPadding = UDim2.fromOffset(8, 8)
+	leftGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	leftGrid.Parent = leftBar
+
+	local function toggleSingleModalTab(tabKey: string)
+		if IsModalOpen and CurrentTab == tabKey then
+			SetModalVisible(false)
+		else
+			SetModalVisible(true, tabKey)
+		end
+	end
+
+	local leftEntries = {
+		{ Key = "DailyRewards", Icon = "ui_daily_giftbox", Label = "รางวัล 7 วัน", Accent = GOLD_ACCENT, HasBadge = true },
+		{ Key = "FishIndex", Icon = "nav_fish_book", Label = "สมุดปลา", Accent = Color3.fromRGB(82, 204, 255) },
+		{ Key = "Farm", Icon = "nav_farm", Label = "อัปฟาร์ม", Accent = Color3.fromRGB(98, 226, 142) },
+		{ Key = "QuestsTrade", Icon = "nav_quests", Label = "ภารกิจ", Accent = Color3.fromRGB(255, 178, 72) },
+		{ Key = "SettingsCodes", Icon = "nav_settings_gear", Label = "ตั้งค่า/โค้ด", Accent = Color3.fromRGB(168, 198, 245) },
+	}
+	for idx, ent in ipairs(leftEntries) do
+		local tile = Instance.new("ImageButton")
+		tile.Name = "SideNav_" .. ent.Key
+		tile.LayoutOrder = idx
+		tile.BackgroundColor3 = Color3.fromRGB(18, 30, 56)
+		tile.BackgroundTransparency = 0.10
+		tile.AutoButtonColor = false
+		tile.BorderSizePixel = 0
+		tile.Image = ""
+		tile.Parent = leftBar
+		AddCorner(tile, 14)
+		AddStroke(tile, ent.Accent, 1.5, 0.22)
+		BindHoverTween(tile, Color3.fromRGB(18, 30, 56), Color3.fromRGB(30, 48, 86))
+
+		local ic = CreateAssetImage(tile, UDim2.fromOffset(46, 46), UDim2.new(0.5, 0, 0, 5), ent.Icon, Enum.ScaleType.Fit)
+		ic.AnchorPoint = Vector2.new(0.5, 0)
+		CreateLabel(tile, UDim2.new(1, -6, 0, 18), UDim2.fromOffset(3, 55), ent.Label, 10, TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
+
+		if ent.HasBadge then
+			DailyBadgeDot = Instance.new("Frame")
+			DailyBadgeDot.Size = UDim2.fromOffset(14, 14)
+			DailyBadgeDot.Position = UDim2.new(1, -16, 0, 4)
+			DailyBadgeDot.BackgroundColor3 = Color3.fromRGB(248, 58, 68)
+			DailyBadgeDot.BorderSizePixel = 0
+			DailyBadgeDot.Parent = tile
+			AddCorner(DailyBadgeDot, 7)
+			AddStroke(DailyBadgeDot, Color3.fromRGB(255, 255, 255), 1.4, 0)
+		end
+
+		tile.Activated:Connect(function()
+			toggleSingleModalTab(ent.Key)
+		end)
+	end
 
 	local camQuick = CreateButton(RightBodyHolder, UDim2.fromOffset(111, 34), UDim2.fromOffset(12, 182), "กล้องเวที [C]", GLASS_SOFT, TEXT_PRIMARY, 11, 9)
 	AddStroke(camQuick, BORDER_SOFT, 1, 0.35)
@@ -3432,83 +4366,98 @@ local function BuildMainHUD()
 		return row
 	end
 
-	local function addMiniCard(rowParent: Instance, width: number, bgCol: Color3, barCol: Color3, hotkey: string?, titleText: string, subText: string, onClick)
+	local function addMiniCard(rowParent: Instance, width: number, bgCol: Color3, barCol: Color3, hotkey: string?, titleText: string, subText: string, iconKey: string?, onClick)
 		local h, s, v = bgCol:ToHSV()
 		local hoverCol = Color3.fromHSV(h, math.max(0, s * 0.88), math.min(1, v * 1.18))
 
-		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.fromOffset(width, 52)
+		local btn = Instance.new("ImageButton")
+		btn.Size = UDim2.fromOffset(width, 56)
 		btn.BackgroundColor3 = bgCol
 		btn.AutoButtonColor = false
-		btn.Text = ""
+		btn.Image = ""
 		btn.BorderSizePixel = 0
 		btn.ClipsDescendants = true
 		btn.Parent = rowParent
-		AddCorner(btn, 11)
-		AddStroke(btn, Color3.fromRGB(255, 255, 255), 1, 0.82)
+		AddCorner(btn, 12)
+		AddStroke(btn, barCol, 1.3, 0.35)
 		BindHoverTween(btn, bgCol, hoverCol)
 
 		local topBar = Instance.new("Frame")
-		topBar.Size = UDim2.new(1, 0, 0, 4)
+		topBar.Size = UDim2.new(1, 0, 0, 3)
 		topBar.BackgroundColor3 = barCol
 		topBar.BorderSizePixel = 0
 		topBar.Parent = btn
 
+		if iconKey and iconKey ~= "" then
+			local ic = CreateAssetImage(btn, UDim2.fromOffset(26, 26), UDim2.fromOffset(4, 5), iconKey, Enum.ScaleType.Fit, 3)
+			ic.Name = "NavIcon"
+		end
+
 		if hotkey and hotkey ~= "" then
-			local hk = CreateLabel(btn, UDim2.fromOffset(18, 14), UDim2.new(1, -20, 0, 6), hotkey, 9, Color3.fromRGB(245, 250, 255), true, Enum.TextXAlignment.Center)
-			hk.BackgroundTransparency = 0.25
+			local hk = CreateLabel(btn, UDim2.fromOffset(18, 14), UDim2.new(1, -20, 0, 5), hotkey, 9, Color3.fromRGB(245, 250, 255), true, Enum.TextXAlignment.Center)
+			hk.BackgroundTransparency = 0.20
 			hk.BackgroundColor3 = Color3.fromRGB(10, 16, 28)
+			hk.ZIndex = 4
 			AddCorner(hk, 4)
 		end
 
-		local titleLbl = CreateLabel(btn, UDim2.new(1, -10, 0, 20), UDim2.fromOffset(6, 8), titleText, 12, Color3.fromRGB(255, 255, 255), true)
-		local subLbl = CreateLabel(btn, UDim2.new(1, -10, 0, 16), UDim2.fromOffset(6, 30), subText, 10, Color3.fromRGB(220, 236, 255), false)
+		local textLeft = (iconKey and iconKey ~= "") and 31 or 6
+		local titleLbl = CreateLabel(btn, UDim2.new(1, -(textLeft + 4), 0, 18), UDim2.fromOffset(textLeft, 7), titleText, 11, Color3.fromRGB(255, 255, 255), true)
+		local subLbl = CreateLabel(btn, UDim2.new(1, -8, 0, 15), UDim2.fromOffset(5, 35), subText, 10, Color3.fromRGB(220, 236, 255), false, Enum.TextXAlignment.Center)
 
-		btn.MouseButton1Click:Connect(onClick)
+		btn.Activated:Connect(onClick)
 		return { Btn = btn, Bar = topBar, Title = titleLbl, Sub = subLbl }
 	end
 
-	-- Capsule 1: ดูแลปลากัด (232px)
-	local cap1 = createCapsule(232, "ดูแลปลากัด", Color3.fromRGB(72, 208, 168))
-	DockRefs.FeedCard = addMiniCard(cap1, 68, Color3.fromRGB(30, 108, 68), Color3.fromRGB(78, 236, 144), "F", "ให้อาหาร", "มี 50 ชิ้น", function()
+	local function toggleDockTab(tabKey: string)
+		if IsModalOpen and CurrentTab == tabKey then
+			SetModalVisible(false)
+		else
+			SetModalVisible(true, tabKey)
+		end
+	end
+
+	-- Capsule 1: ดูแลปลากัด (268px — with official nav_feed, nav_clean, nav_scoop icons!)
+	local cap1 = createCapsule(268, "ดูแลปลากัด", Color3.fromRGB(72, 208, 168))
+	DockRefs.FeedCard = addMiniCard(cap1, 82, Color3.fromRGB(30, 108, 68), Color3.fromRGB(78, 236, 144), "F", "ให้อาหาร", "มี 50 ชิ้น", "nav_feed", function()
 		if Callbacks.OnFeed then Callbacks.OnFeed("Pellet") end
 	end)
-	DockRefs.CleanCard = addMiniCard(cap1, 68, Color3.fromRGB(28, 98, 144), Color3.fromRGB(84, 214, 255), nil, "เปลี่ยนน้ำ", "น้ำใส 95%", function()
+	DockRefs.CleanCard = addMiniCard(cap1, 80, Color3.fromRGB(28, 98, 144), Color3.fromRGB(84, 214, 255), nil, "เปลี่ยนน้ำ", "น้ำใส 95%", "nav_clean", function()
 		if Callbacks.OnCleanTank then Callbacks.OnCleanTank() end
 	end)
-	DockRefs.JarCard = addMiniCard(cap1, 70, Color3.fromRGB(32, 102, 168), Color3.fromRGB(84, 206, 255), "J", "ตักปลา", "ใส่โหลพกพา", function()
+	DockRefs.JarCard = addMiniCard(cap1, 82, Color3.fromRGB(32, 102, 168), Color3.fromRGB(84, 206, 255), "J", "ตักปลา", "ใส่โหลพกพา", "nav_scoop", function()
 		if Callbacks.OnScoopOrReturn then Callbacks.OnScoopOrReturn() end
 	end)
 
-	-- Capsule 2: กระเป๋า & กิจกรรมสนุก (356px — includes Skill Tree quick access!)
-	BottomDock.Size = UDim2.fromOffset(814, 82)
-	local cap2 = createCapsule(356, "กระเป๋า · ร้านค้า · มินิเกม · สกิล", GOLD_ACCENT)
-	DockRefs.FarmCard = addMiniCard(cap2, 64, Color3.fromRGB(40, 84, 168), Color3.fromRGB(112, 178, 255), nil, "ปลาของฉัน", "มี 5/20 ตัว", function()
-		SetModalVisible(true, "Inventory")
+	-- Capsule 2: เมนูหลัก (426px — official nav_fish_bag, nav_shop, nav_minigames, nav_skilltree, nav_breeding!)
+	BottomDock.Size = UDim2.fromOffset(946, 86)
+	local cap2 = createCapsule(426, "ปลาของฉัน · ร้านค้า · มินิเกม · ผังสกิล · เพาะพันธุ์", GOLD_ACCENT)
+	DockRefs.FarmCard = addMiniCard(cap2, 80, Color3.fromRGB(40, 84, 168), Color3.fromRGB(112, 178, 255), nil, "ปลาฉัน", "มี 5/20 ตัว", "nav_fish_bag", function()
+		toggleDockTab("Inventory")
 	end)
-	addMiniCard(cap2, 60, Color3.fromRGB(182, 112, 28), GOLD_ACCENT, nil, "ร้านค้า", "แสงวิ่งไว", function()
+	addMiniCard(cap2, 76, Color3.fromRGB(182, 112, 28), GOLD_ACCENT, nil, "ร้านค้า", "แสงวิ่งไว", "nav_shop", function()
 		ShopFilter = "All"
-		SetModalVisible(true, "ShopGacha")
+		toggleDockTab("ShopGacha")
 	end)
-	addMiniCard(cap2, 62, Color3.fromRGB(32, 128, 118), Color3.fromRGB(72, 240, 204), nil, "มินิเกม", "เล่น 6 เกม", function()
-		SetModalVisible(true, "Minigames")
+	addMiniCard(cap2, 78, Color3.fromRGB(32, 128, 118), Color3.fromRGB(72, 240, 204), nil, "มินิเกม", "เล่น 6 เกม", "nav_minigames", function()
+		toggleDockTab("Minigames")
 	end)
-	addMiniCard(cap2, 64, Color3.fromRGB(128, 72, 224), Color3.fromRGB(204, 152, 255), nil, "ผังสกิล", "อัปพลัง", function()
-		SetModalVisible(true, "SkillTree")
+	addMiniCard(cap2, 78, Color3.fromRGB(128, 72, 224), Color3.fromRGB(204, 152, 255), nil, "ผังสกิล", "อัปพลัง", "nav_skilltree", function()
+		toggleDockTab("SkillTree")
 	end)
-	DockRefs.BreedCard = addMiniCard(cap2, 66, Color3.fromRGB(112, 46, 98), Color3.fromRGB(242, 138, 178), nil, "ผสมพันธุ์", "เพาะลูกปลา", function()
-		SetModalVisible(true, "Breeding")
+	DockRefs.BreedCard = addMiniCard(cap2, 80, Color3.fromRGB(112, 46, 98), Color3.fromRGB(242, 138, 178), nil, "เพาะพันธุ์", "เพาะลูกปลา", "nav_breeding", function()
+		toggleDockTab("Breeding")
 	end)
 
-	-- Capsule 3: ลงสนามแข่ง (204px)
-	local cap3 = createCapsule(204, "ลงสนามแข่ง", Color3.fromRGB(240, 92, 102))
-	DockRefs.BotCard = addMiniCard(cap3, 66, Color3.fromRGB(88, 52, 164), Color3.fromRGB(182, 126, 255), "B", "ดวล AI", "3ยก · 30วิ", function()
+	-- Capsule 3: ลงสนามแข่ง (232px — official nav_duel icon!)
+	local cap3 = createCapsule(232, "ลงสนามแข่ง", Color3.fromRGB(240, 92, 102))
+	DockRefs.BotCard = addMiniCard(cap3, 80, Color3.fromRGB(88, 52, 164), Color3.fromRGB(182, 126, 255), "B", "ดวล AI", "3ยก · 30วิ", "nav_duel", function()
 		if Callbacks.OnRequestDuel then Callbacks.OnRequestDuel("Bot") end
 	end)
-	DockRefs.PvPCard = addMiniCard(cap3, 62, Color3.fromRGB(168, 78, 32), Color3.fromRGB(255, 178, 72), "M", "แข่งเพื่อน", "จับคู่ PvP", function()
+	DockRefs.PvPCard = addMiniCard(cap3, 78, Color3.fromRGB(168, 78, 32), Color3.fromRGB(255, 178, 72), "M", "แข่งเพื่อน", "จับคู่ PvP", "nav_duel", function()
 		if Callbacks.OnRequestDuel then Callbacks.OnRequestDuel("PvP") end
 	end)
-	addMiniCard(cap3, 52, Color3.fromRGB(122, 48, 118), Color3.fromRGB(240, 118, 214), nil, "ชม AI", "ดูแข่ง", function()
+	addMiniCard(cap3, 50, Color3.fromRGB(122, 48, 118), Color3.fromRGB(240, 118, 214), nil, "ชม AI", "ดูแข่ง", nil, function()
 		if Callbacks.OnStartExhibition then Callbacks.OnStartExhibition() end
 	end)
 
@@ -3586,22 +4535,22 @@ local function BuildBattleHUD()
 
 	local header = Instance.new("Frame")
 	header.AnchorPoint = Vector2.new(0.5, 0)
-	header.Position = UDim2.new(0.5, 0, 0, 8)
-	header.Size = UDim2.fromOffset(710, 94)
+	header.Position = UDim2.new(0.5, 0, 0, 6)
+	header.Size = UDim2.fromOffset(728, 136)
 	header.BackgroundColor3 = GLASS_BG
-	header.BackgroundTransparency = 0.08
+	header.BackgroundTransparency = 0.12
 	header.BorderSizePixel = 0
 	header.Active = true
 	header.Parent = BattleHUD
 	AttachResponsiveScale(header)
-	AddCorner(header, 16)
+	AddCorner(header, 18)
 	AddStroke(header, GOLD_ACCENT, 1.6, 0.18)
 	AddGradient(header, Color3.fromRGB(24, 36, 62), Color3.fromRGB(10, 16, 28), 90)
 
-	BattleRefs.YouName = CreateLabel(header, UDim2.fromOffset(190, 22), UDim2.fromOffset(16, 8), "ปลาของคุณ", 14, Color3.fromRGB(140, 245, 185), true)
+	BattleRefs.YouName = CreateLabel(header, UDim2.fromOffset(198, 20), UDim2.fromOffset(16, 6), "ปลาของคุณ", 14, Color3.fromRGB(140, 245, 185), true)
 	BattleRefs.YouPipsHolder = Instance.new("Frame")
 	BattleRefs.YouPipsHolder.Size = UDim2.fromOffset(84, 16)
-	BattleRefs.YouPipsHolder.Position = UDim2.fromOffset(204, 11)
+	BattleRefs.YouPipsHolder.Position = UDim2.fromOffset(212, 8)
 	BattleRefs.YouPipsHolder.BackgroundTransparency = 1
 	BattleRefs.YouPipsHolder.Parent = header
 	local yPipLayout = Instance.new("UIListLayout")
@@ -3610,8 +4559,9 @@ local function BuildBattleHUD()
 	yPipLayout.Padding = UDim.new(0, 5)
 	yPipLayout.Parent = BattleRefs.YouPipsHolder
 
-	local _, yHpFill, yHpText, yHpTrail = CreateBar(header, UDim2.fromOffset(274, 24), UDim2.fromOffset(16, 34), Color3.fromRGB(62, 218, 118), "เลือด 100 / 100", 12)
-	local _, yEnFill, yEnText, yEnTrail = CreateBar(header, UDim2.fromOffset(274, 16), UDim2.fromOffset(16, 63), Color3.fromRGB(58, 184, 248), "พลังสกิล 25 / 100", 11)
+	-- Page 9 Exact 4:1 Metallic HP & EN Meters! (256x64 & 232x58)
+	local _, yHpFill, yHpText, yHpTrail = CreateMetallicMeter(header, UDim2.fromOffset(276, 69), UDim2.fromOffset(12, 22), false, Color3.fromRGB(238, 68, 88), "100 / 100", 12)
+	local _, yEnFill, yEnText, yEnTrail = CreateMetallicMeter(header, UDim2.fromOffset(244, 61), UDim2.fromOffset(12, 76), true, Color3.fromRGB(46, 168, 252), "25 / 100", 11)
 	yEnTrail.Visible = false
 	BattleRefs.YouHpFill = yHpFill
 	BattleRefs.YouHpTrail = yHpTrail
@@ -3621,21 +4571,21 @@ local function BuildBattleHUD()
 
 	local clockBox = Instance.new("Frame")
 	clockBox.AnchorPoint = Vector2.new(0.5, 0)
-	clockBox.Position = UDim2.new(0.5, 0, 0, 10)
-	clockBox.Size = UDim2.fromOffset(118, 74)
+	clockBox.Position = UDim2.new(0.5, 0, 0, 24)
+	clockBox.Size = UDim2.fromOffset(124, 88)
 	clockBox.BackgroundColor3 = GLASS_SOFT
 	clockBox.BorderSizePixel = 0
 	clockBox.Parent = header
-	AddCorner(clockBox, 12)
-	AddStroke(clockBox, GOLD_ACCENT, 1.4, 0.22)
+	AddCorner(clockBox, 14)
+	AddStroke(clockBox, GOLD_ACCENT, 1.5, 0.20)
 
-	BattleRefs.RoundLabel = CreateLabel(clockBox, UDim2.fromScale(1, 0.40), UDim2.fromOffset(0, 4), "ยก 1 / 3", 13, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
-	BattleRefs.TimerLabel = CreateLabel(clockBox, UDim2.fromScale(1, 0.56), UDim2.fromScale(0, 0.40), "00:30", 21, TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
+	BattleRefs.RoundLabel = CreateLabel(clockBox, UDim2.fromScale(1, 0.40), UDim2.fromOffset(0, 6), "ยก 1 / 3", 13, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
+	BattleRefs.TimerLabel = CreateLabel(clockBox, UDim2.fromScale(1, 0.56), UDim2.fromScale(0, 0.40), "00:30", 22, TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
 
-	BattleRefs.EnemyName = CreateLabel(header, UDim2.fromOffset(190, 22), UDim2.new(1, -206, 0, 8), "คู่ต่อสู้", 14, Color3.fromRGB(255, 168, 178), true, Enum.TextXAlignment.Right)
+	BattleRefs.EnemyName = CreateLabel(header, UDim2.fromOffset(198, 20), UDim2.new(1, -214, 0, 6), "คู่ต่อสู้", 14, Color3.fromRGB(255, 168, 178), true, Enum.TextXAlignment.Right)
 	BattleRefs.EnemyPipsHolder = Instance.new("Frame")
 	BattleRefs.EnemyPipsHolder.Size = UDim2.fromOffset(84, 16)
-	BattleRefs.EnemyPipsHolder.Position = UDim2.new(1, -290, 0, 11)
+	BattleRefs.EnemyPipsHolder.Position = UDim2.new(1, -298, 0, 8)
 	BattleRefs.EnemyPipsHolder.BackgroundTransparency = 1
 	BattleRefs.EnemyPipsHolder.Parent = header
 	local ePipLayout = Instance.new("UIListLayout")
@@ -3644,8 +4594,8 @@ local function BuildBattleHUD()
 	ePipLayout.Padding = UDim.new(0, 5)
 	ePipLayout.Parent = BattleRefs.EnemyPipsHolder
 
-	local _, eHpFill, eHpText, eHpTrail = CreateBar(header, UDim2.fromOffset(274, 24), UDim2.new(1, -290, 0, 34), Color3.fromRGB(238, 68, 78), "เลือด 100 / 100", 12)
-	local _, eEnFill, eEnText, eEnTrail = CreateBar(header, UDim2.fromOffset(274, 16), UDim2.new(1, -290, 0, 63), Color3.fromRGB(58, 184, 248), "พลังสกิล 25 / 100", 11)
+	local _, eHpFill, eHpText, eHpTrail = CreateMetallicMeter(header, UDim2.fromOffset(276, 69), UDim2.new(1, -288, 0, 22), false, Color3.fromRGB(238, 68, 88), "100 / 100", 12)
+	local _, eEnFill, eEnText, eEnTrail = CreateMetallicMeter(header, UDim2.new(0, 244, 0, 61), UDim2.new(1, -256, 0, 76), true, Color3.fromRGB(46, 168, 252), "25 / 100", 11)
 	eEnTrail.Visible = false
 	BattleRefs.EnemyHpFill = eHpFill
 	BattleRefs.EnemyHpTrail = eHpTrail
@@ -3743,50 +4693,72 @@ local function BuildModalAndToast()
 
 	ModalFrame = Instance.new("Frame")
 	ModalFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-	ModalFrame.Position = UDim2.fromScale(0.5, 0.5)
-	ModalFrame.Size = UDim2.fromOffset(872, 556)
-	ModalFrame.BackgroundColor3 = GLASS_BG
-	ModalFrame.BackgroundTransparency = 0.03
+	ModalFrame.Position = UDim2.new(0.5, 0, 0.5, 10)
+	ModalFrame.Size = UDim2.fromOffset(880, 560)
+	ModalFrame.BackgroundTransparency = 1
 	ModalFrame.BorderSizePixel = 0
 	ModalFrame.Active = true
 	ModalFrame.ZIndex = 2
 	ModalFrame.Parent = ModalBackdrop
 	AttachResponsiveScale(ModalFrame)
-	AddCorner(ModalFrame, 18)
-	AddStroke(ModalFrame, BORDER_SOFT, 1.6, 0.15)
-	AddGradient(ModalFrame, Color3.fromRGB(22, 34, 58), Color3.fromRGB(10, 16, 28), 90)
 
-	CreateLabel(ModalFrame, UDim2.fromOffset(360, 30), UDim2.fromOffset(18, 12), "สมุดดูแลปลากัด & ร้านค้าหมู่บ้าน", 18, GOLD_ACCENT, true)
+	-- Page 3 Bottom Layer: window_bg_pattern.png
+	local winBg = CreateAssetImage(ModalFrame, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), "window_bg_pattern", Enum.ScaleType.Stretch, 1)
+	winBg.Name = "WindowBgPattern"
 
-	ModalCoinsLbl = CreateLabel(ModalFrame, UDim2.fromOffset(176, 28), UDim2.fromOffset(396, 13), "เหรียญ: 0", 13, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
-	ModalCoinsLbl.BackgroundTransparency = 0.15
-	ModalCoinsLbl.BackgroundColor3 = Color3.fromRGB(24, 38, 64)
-	AddCorner(ModalCoinsLbl, 8)
-	AddStroke(ModalCoinsLbl, GOLD_ACCENT, 1, 0.45)
+	-- Page 3 Header Ribbon: header_ribbon_gold.png centered on top border with dynamic title!
+	local ribbonImg = CreateAssetImage(ModalFrame, UDim2.fromOffset(368, 80), UDim2.new(0.5, 0, 0, -18), "header_ribbon_gold", Enum.ScaleType.Fit, 5)
+	ribbonImg.AnchorPoint = Vector2.new(0.5, 0)
+	ModalRibbonLabel = CreateLabel(ribbonImg, UDim2.new(0.76, 0, 0.50, 0), UDim2.fromScale(0.12, 0.19), "คลังปลาของฉัน", 17, Color3.fromRGB(48, 24, 4), true, Enum.TextXAlignment.Center)
+	ModalRibbonLabel.ZIndex = 6
 
-	ModalPointsLbl = CreateLabel(ModalFrame, UDim2.fromOffset(168, 28), UDim2.fromOffset(580, 13), "แต้มดาว: 0", 13, Color3.fromRGB(130, 218, 255), true, Enum.TextXAlignment.Center)
-	ModalPointsLbl.BackgroundTransparency = 0.15
-	ModalPointsLbl.BackgroundColor3 = Color3.fromRGB(24, 38, 64)
-	AddCorner(ModalPointsLbl, 8)
-	AddStroke(ModalPointsLbl, Color3.fromRGB(92, 178, 255), 1, 0.45)
+	-- Currency Badges inside Modal Header with real icon_coin_gold & icon_star_gem
+	local mCoinBox = Instance.new("Frame")
+	mCoinBox.Size = UDim2.fromOffset(152, 28)
+	mCoinBox.Position = UDim2.fromOffset(22, 14)
+	mCoinBox.BackgroundColor3 = Color3.fromRGB(16, 26, 48)
+	mCoinBox.BorderSizePixel = 0
+	mCoinBox.ZIndex = 4
+	mCoinBox.Parent = ModalFrame
+	AddCorner(mCoinBox, 14)
+	AddStroke(mCoinBox, GOLD_ACCENT, 1.3, 0.25)
+	CreateAssetImage(mCoinBox, UDim2.fromOffset(22, 22), UDim2.fromOffset(4, 3), "icon_coin_gold", Enum.ScaleType.Fit, 5)
+	ModalCoinsLbl = CreateLabel(mCoinBox, UDim2.new(1, -32, 1, 0), UDim2.fromOffset(30, 0), "0", 13, GOLD_ACCENT, true)
+	ModalCoinsLbl.ZIndex = 5
 
-	local closeBtn = CreateButton(ModalFrame, UDim2.fromOffset(36, 32), UDim2.new(1, -48, 0, 12), "X", Color3.fromRGB(206, 58, 70), nil, 15, 9)
-	closeBtn.MouseButton1Click:Connect(function()
+	local mStarBox = Instance.new("Frame")
+	mStarBox.Size = UDim2.fromOffset(142, 28)
+	mStarBox.Position = UDim2.new(1, -214, 0, 14)
+	mStarBox.BackgroundColor3 = Color3.fromRGB(16, 26, 48)
+	mStarBox.BorderSizePixel = 0
+	mStarBox.ZIndex = 4
+	mStarBox.Parent = ModalFrame
+	AddCorner(mStarBox, 14)
+	AddStroke(mStarBox, Color3.fromRGB(92, 198, 255), 1.3, 0.25)
+	CreateAssetImage(mStarBox, UDim2.fromOffset(22, 22), UDim2.fromOffset(4, 3), "icon_star_gem", Enum.ScaleType.Fit, 5)
+	ModalPointsLbl = CreateLabel(mStarBox, UDim2.new(1, -32, 1, 0), UDim2.fromOffset(30, 0), "0", 13, Color3.fromRGB(148, 226, 255), true)
+	ModalPointsLbl.ZIndex = 5
+
+	local closeBtn = CreateAssetButton(ModalFrame, UDim2.fromOffset(52, 34), UDim2.new(1, -66, 0, 11), "ปิด", "btn_red", Color3.fromRGB(255, 255, 255), 13, 6)
+	closeBtn.Activated:Connect(function()
 		SetModalVisible(false)
 	end)
 
 	local tabs = {
-		{ Key = "Inventory", Label = "ปลาของฉัน" },
-		{ Key = "Care", Label = "อาหาร & ยา" },
-		{ Key = "Minigames", Label = "มินิเกม (6)" },
-		{ Key = "Breeding", Label = "เพาะพันธุ์" },
-		{ Key = "ShopGacha", Label = "ร้านค้า & แสง" },
+		{ Key = "Inventory", Label = "ปลาฉัน" },
+		{ Key = "ShopGacha", Label = "ร้านค้า" },
 		{ Key = "SkillTree", Label = "ผังสกิล" },
-		{ Key = "Farm", Label = "อัปเกรดฟาร์ม" },
-		{ Key = "QuestsTrade", Label = "ภารกิจ & อันดับ" },
+		{ Key = "Minigames", Label = "มินิเกม" },
+		{ Key = "Breeding", Label = "เพาะพันธุ์" },
+		{ Key = "Farm", Label = "อัปฟาร์ม" },
+		{ Key = "DailyRewards", Label = "รางวัล 7 วัน" },
+		{ Key = "FishIndex", Label = "สมุดปลา" },
+		{ Key = "QuestsTrade", Label = "ภารกิจ" },
+		{ Key = "SettingsCodes", Label = "ตั้งค่า/โค้ด" },
 	}
 	for i, t in ipairs(tabs) do
-		local tb = CreateButton(ModalFrame, UDim2.fromOffset(100, 36), UDim2.fromOffset(18 + (i - 1) * 105, 50), t.Label, GLASS_SOFT, TEXT_MUTED, 11, 10)
+		local tb = CreateButton(ModalFrame, UDim2.fromOffset(80, 32), UDim2.fromOffset(20 + (i - 1) * 84, 54), t.Label, GLASS_SOFT, TEXT_MUTED, 11, 9)
+		tb.ZIndex = 4
 		TabButtons[t.Key] = tb
 		tb.MouseButton1Click:Connect(function()
 			CurrentTab = t.Key
@@ -3886,48 +4858,100 @@ local function BuildModalAndToast()
 	AddStroke(ToastFrame, Color3.fromRGB(68, 218, 142), 1.6, 0.1)
 	ToastLabel = CreateLabel(ToastFrame, UDim2.new(1, -20, 1, 0), UDim2.fromOffset(10, 0), "", 14, TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
 
-	-- UIverse-inspired Cartoony Emote Menu Popup (Non-blocking so players watch their character dance!)
+	-- Page 6 Official 6-Emote Menu Popup with Character Pose ImageButtons!
 	EmotePopup = Instance.new("Frame")
 	EmotePopup.Name = "EmoteMenuPopup"
 	EmotePopup.AnchorPoint = Vector2.new(1, 1)
-	EmotePopup.Position = UDim2.new(1, -14, 1, -102)
-	EmotePopup.Size = UDim2.fromOffset(296, 236)
-	EmotePopup.BackgroundColor3 = GLASS_BG
-	EmotePopup.BackgroundTransparency = 0.04
+	EmotePopup.Position = UDim2.new(1, -14, 1, -104)
+	EmotePopup.Size = UDim2.fromOffset(312, 286)
+	EmotePopup.BackgroundTransparency = 1
 	EmotePopup.BorderSizePixel = 0
 	EmotePopup.Visible = false
 	EmotePopup.ZIndex = 30
 	EmotePopup.Parent = ScreenGui
 	AttachResponsiveScale(EmotePopup)
-	AddCorner(EmotePopup, 16)
-	AddStroke(EmotePopup, Color3.fromRGB(196, 112, 255), 1.8, 0.12)
-	AddGradient(EmotePopup, Color3.fromRGB(28, 36, 68), Color3.fromRGB(12, 18, 32), 90)
 
-	CreateLabel(EmotePopup, UDim2.fromOffset(210, 24), UDim2.fromOffset(14, 10), "เมนูท่าเต้น & ท่าทักทาย [G]", 14, GOLD_ACCENT, true)
-	local closeEmoteBtn = CreateButton(EmotePopup, UDim2.fromOffset(28, 24), UDim2.new(1, -38, 0, 10), "X", Color3.fromRGB(198, 58, 68), nil, 12, 7)
-	closeEmoteBtn.MouseButton1Click:Connect(function()
+	CreateAssetImage(EmotePopup, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), "window_bg_pattern", Enum.ScaleType.Stretch, 30)
+
+	CreateLabel(EmotePopup, UDim2.fromOffset(228, 24), UDim2.fromOffset(16, 10), "เมนูท่าทาง 6 ท่า [G]", 14, GOLD_ACCENT, true).ZIndex = 32
+	local closeEmoteBtn = CreateAssetButton(EmotePopup, UDim2.fromOffset(44, 26), UDim2.new(1, -56, 0, 9), "ปิด", "btn_red", Color3.fromRGB(255, 255, 255), 11, 32)
+	closeEmoteBtn.Activated:Connect(function()
 		IsEmoteOpen = false
 		EmotePopup.Visible = false
 	end)
 
+	table.clear(EmoteSlotStrokes)
 	for idx, em in ipairs(BettaConfig.Emotes or {}) do
-		local col = (idx - 1) % 2
-		local row = math.floor((idx - 1) / 2)
-		local rgb = em.ColorRGB or { 80, 160, 245 }
-		local eBtn = CreateButton(EmotePopup, UDim2.fromOffset(132, 42), UDim2.fromOffset(12 + col * 140, 42 + row * 48), em.Name, Color3.fromRGB(rgb[1], rgb[2], rgb[3]), Color3.fromRGB(16, 20, 28), 12, 10)
-		eBtn.MouseButton1Click:Connect(function()
+		local col = (idx - 1) % 3
+		local row = math.floor((idx - 1) / 3)
+		local slot = Instance.new("ImageButton")
+		slot.Name = "EmoteBtn_" .. em.Key
+		slot.Size = UDim2.fromOffset(88, 92)
+		slot.Position = UDim2.fromOffset(16 + col * 96, 42 + row * 98)
+		slot.BackgroundColor3 = Color3.fromRGB(18, 30, 56)
+		slot.BackgroundTransparency = 0.12
+		slot.AutoButtonColor = false
+		slot.BorderSizePixel = 0
+		slot.Image = ""
+		slot.ZIndex = 32
+		slot.Parent = EmotePopup
+		AddCorner(slot, 12)
+		local st = AddStroke(slot, BORDER_SOFT, 1.5, 0.25)
+		EmoteSlotStrokes[em.Key] = { Frame = slot, Stroke = st }
+
+		local poseImg = CreateAssetImage(slot, UDim2.fromOffset(58, 58), UDim2.new(0.5, 0, 0, 5), em.AssetKey or "emote_wave", Enum.ScaleType.Fit, 33)
+		poseImg.AnchorPoint = Vector2.new(0.5, 0)
+		local nLbl = CreateLabel(slot, UDim2.new(1, -6, 0, 18), UDim2.fromOffset(3, 68), em.Name, 11, TEXT_PRIMARY, true, Enum.TextXAlignment.Center)
+		nLbl.ZIndex = 33
+
+		slot.Activated:Connect(function()
 			if Callbacks.OnPlayEmote then
 				Callbacks.OnPlayEmote(em.Key)
 			end
 		end)
 	end
 
-	local stopEmoteBtn = CreateButton(EmotePopup, UDim2.new(1, -24, 0, 32), UDim2.fromOffset(12, 192), "หยุดท่าเต้น", GLASS_SOFT, TEXT_PRIMARY, 12, 9)
-	stopEmoteBtn.MouseButton1Click:Connect(function()
+	local stopEmoteBtn = CreateAssetButton(EmotePopup, UDim2.new(1, -32, 0, 34), UDim2.fromOffset(16, 240), "หยุดท่าทาง", "btn_blue", Color3.fromRGB(255, 255, 255), 12, 32)
+	stopEmoteBtn.Activated:Connect(function()
 		if Callbacks.OnPlayEmote then
 			Callbacks.OnPlayEmote("Stop")
 		end
 	end)
+
+	GachaBackdrop = Instance.new("Frame")
+	GachaBackdrop.Position = UDim2.fromOffset(0, -64)
+	GachaBackdrop.Size = UDim2.new(1, 0, 1, 64)
+	GachaBackdrop.BackgroundColor3 = Color3.fromRGB(4, 8, 16)
+	GachaBackdrop.BackgroundTransparency = 0.22
+	GachaBackdrop.Active = true
+	GachaBackdrop.Visible = false
+	GachaBackdrop.ZIndex = 38
+	GachaBackdrop.Parent = ScreenGui
+
+	MatchResultBackdrop = Instance.new("Frame")
+	MatchResultBackdrop.Position = UDim2.fromOffset(0, -64)
+	MatchResultBackdrop.Size = UDim2.new(1, 0, 1, 64)
+	MatchResultBackdrop.BackgroundColor3 = Color3.fromRGB(4, 8, 16)
+	MatchResultBackdrop.BackgroundTransparency = 0.28
+	MatchResultBackdrop.Active = true
+	MatchResultBackdrop.Visible = false
+	MatchResultBackdrop.ZIndex = 37
+	MatchResultBackdrop.Parent = ScreenGui
+end
+
+function BettaUI.SetActiveEmoteKey(activeKey: string?)
+	ActiveEmoteKeyUI = activeKey
+	for k, ref in pairs(EmoteSlotStrokes) do
+		local isPlaying = (k == activeKey)
+		if ref.Stroke then
+			ref.Stroke.Color = isPlaying and GOLD_ACCENT or BORDER_SOFT
+			ref.Stroke.Thickness = isPlaying and 2.6 or 1.5
+			ref.Stroke.Transparency = isPlaying and 0 or 0.25
+		end
+		if ref.Frame then
+			ref.Frame.BackgroundColor3 = isPlaying and Color3.fromRGB(36, 58, 96) or Color3.fromRGB(18, 30, 56)
+		end
+	end
 end
 
 local function ShowBanner(titleText: string, subText: string, borderColor: Color3?, autoHideSeconds: number?, barPct: number?)
@@ -4019,6 +5043,16 @@ function BettaUI.Init(callbacks)
 		end
 		if DetailViewportModel and DetailViewportModel.Parent then
 			DetailViewportModel:PivotTo(CFrame.Angles(0, math.rad(angle * 1.3), 0))
+		end
+		if GachaPreviewFish and GachaPreviewFish.Parent then
+			GachaPreviewFish:PivotTo(CFrame.Angles(0, math.rad(115 + angle * 1.4), 0))
+		end
+		if GachaSunburstRef and GachaSunburstRef.Parent then
+			local lowFX = CurrentProfile and CurrentProfile.Settings and CurrentProfile.Settings.LowFX
+			if not lowFX then
+				GachaSpinAngle = (GachaSpinAngle + dt * 36) % 360
+				GachaSunburstRef.Rotation = GachaSpinAngle
+			end
 		end
 
 		if InCombat then
@@ -4123,6 +5157,8 @@ function BettaUI.ShowToast(message: string, isError: boolean?)
 end
 
 function BettaUI.OnCountdown(data)
+	CloseGachaReveal()
+	CloseMatchResultPopup()
 	SetModalVisible(false)
 	CloseTrainingMinigame()
 	CloseProductDetail()
@@ -4144,6 +5180,8 @@ function BettaUI.OnMatchStart(data)
 	CombatYouEnergy = (data.You and data.You.Energy) or 25
 	table.clear(CombatSkillCooldowns)
 
+	CloseGachaReveal()
+	CloseMatchResultPopup()
 	SetModalVisible(false)
 	CloseTrainingMinigame()
 	CloseProductDetail()
@@ -4259,6 +5297,156 @@ function BettaUI.OnIntermission(data)
 	)
 end
 
+function BettaUI.OnRedeemCodeResult(payload)
+	RedeemPending = false
+	if typeof(payload) ~= "table" then
+		return
+	end
+	PromoFeedbackMsg = tostring(payload.Message or "")
+	if payload.Ok then
+		LastTypedPromoCode = ""
+		PromoFeedbackColor = Color3.fromRGB(108, 248, 168)
+		BettaUI.ShowToast(PromoFeedbackMsg, false)
+	elseif payload.Status == "Expired" then
+		PromoFeedbackColor = Color3.fromRGB(255, 186, 88)
+	elseif payload.Status == "Used" then
+		PromoFeedbackColor = Color3.fromRGB(165, 214, 255)
+	else
+		-- Invalid code: preserve typed code so player can edit it! (Page 8 rule)
+		PromoFeedbackColor = Color3.fromRGB(255, 138, 138)
+	end
+	if IsModalOpen and CurrentTab == "SettingsCodes" then
+		RebuildModalContent(true)
+	end
+end
+
+function BettaUI.OnGachaReveal(payload)
+	if typeof(payload) ~= "table" or typeof(payload.Fish) ~= "table" or not GachaBackdrop then
+		return
+	end
+	CloseProductDetail()
+	CloseGachaReveal()
+
+	local fish = payload.Fish
+	local rColor, rThai = GetRarityColor(fish.Rarity)
+	local spec = BettaConfig.Species[fish.Species]
+
+	IsGachaOpen = true
+	GachaBackdrop.Visible = true
+	SyncMenuMouseState()
+
+	AddModalBlocker(GachaBackdrop, nil)
+
+	local panel = Instance.new("Frame")
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.Position = UDim2.fromScale(0.5, 0.5)
+	panel.Size = UDim2.fromOffset(540, 446)
+	panel.BackgroundTransparency = 1
+	panel.ZIndex = 2
+	panel.Parent = GachaBackdrop
+	AttachResponsiveScale(panel)
+
+	CreateAssetImage(panel, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), "window_bg_pattern", Enum.ScaleType.Stretch, 2)
+
+	local ribbon = CreateAssetImage(panel, UDim2.fromOffset(336, 74), UDim2.new(0.5, 0, 0, -16), "header_ribbon_gold", Enum.ScaleType.Fit, 5)
+	ribbon.AnchorPoint = Vector2.new(0.5, 0)
+	local ribLbl = CreateLabel(ribbon, UDim2.new(0.76, 0, 0.50, 0), UDim2.fromScale(0.12, 0.19), "เปิดไข่ปลากัดลึกลับ!", 16, Color3.fromRGB(48, 24, 4), true, Enum.TextXAlignment.Center)
+	ribLbl.ZIndex = 6
+
+	-- Sunburst glow behind revealed fish (Page 7: fx_sunburst_glow)
+	local sunburst = CreateAssetImage(panel, UDim2.fromOffset(276, 276), UDim2.fromScale(0.5, 0.44), "fx_sunburst_glow", Enum.ScaleType.Fit, 3)
+	sunburst.AnchorPoint = Vector2.new(0.5, 0.5)
+	sunburst.ImageColor3 = rColor
+	sunburst.Visible = false
+	GachaSunburstRef = sunburst
+
+	-- 3D Revealed Fish Viewport
+	local vp = Instance.new("ViewportFrame")
+	vp.AnchorPoint = Vector2.new(0.5, 0.5)
+	vp.Position = UDim2.fromScale(0.5, 0.44)
+	vp.Size = UDim2.fromOffset(220, 190)
+	vp.BackgroundTransparency = 1
+	vp.Visible = false
+	vp.ZIndex = 5
+	vp.Parent = panel
+	GachaPreviewFish = PopulateViewport(vp, fish, 1.08, 115, false)
+
+	-- Whole & Cracked Eggs sharing the EXACT SAME AnchorPoint & Position (Page 7 rule!)
+	local eggWhole = CreateAssetImage(panel, UDim2.fromOffset(184, 184), UDim2.fromScale(0.5, 0.44), "gacha_egg_whole", Enum.ScaleType.Fit, 6)
+	eggWhole.AnchorPoint = Vector2.new(0.5, 0.5)
+
+	local eggCracked = CreateAssetImage(panel, UDim2.fromOffset(196, 196), UDim2.fromScale(0.5, 0.44), "gacha_egg_cracked", Enum.ScaleType.Fit, 6)
+	eggCracked.AnchorPoint = Vector2.new(0.5, 0.5)
+	eggCracked.Visible = false
+
+	local rarityPill = CreateLabel(panel, UDim2.fromOffset(136, 24), UDim2.new(0.5, -68, 0, 290), "ระดับ: " .. rThai, 13, Color3.fromRGB(16, 20, 28), true, Enum.TextXAlignment.Center)
+	rarityPill.BackgroundTransparency = 0
+	rarityPill.BackgroundColor3 = rColor
+	rarityPill.Visible = false
+	rarityPill.ZIndex = 6
+	AddCorner(rarityPill, 8)
+
+	local nameLbl = CreateLabel(panel, UDim2.new(1, -40, 0, 28), UDim2.fromOffset(20, 320), "กำลังฟักไข่...", 18, GOLD_ACCENT, true, Enum.TextXAlignment.Center)
+	nameLbl.ZIndex = 6
+	local statLbl = CreateLabel(panel, UDim2.new(1, -40, 0, 20), UDim2.fromOffset(20, 348), "ลุ้นรับปลากัดสายพันธุ์พิเศษ!", 12, TEXT_PRIMARY, false, Enum.TextXAlignment.Center)
+	statLbl.ZIndex = 6
+
+	local revealed = false
+	local skipBtn, _ = CreateAssetButton(panel, UDim2.fromOffset(156, 44), UDim2.new(0.5, -78, 1, -62), "ข้ามแอนิเมชัน", "btn_blue", Color3.fromRGB(255, 255, 255), 13, 7)
+	local okBtn, _ = CreateAssetButton(panel, UDim2.fromOffset(196, 46), UDim2.new(0.5, -98, 1, -64), "รับเข้าคลัง!", "btn_green", Color3.fromRGB(255, 255, 255), 14, 7)
+	okBtn.Visible = false
+
+	local function showFinalFish()
+		if revealed or not panel.Parent then
+			return
+		end
+		revealed = true
+		eggWhole.Visible = false
+		eggCracked.Visible = false
+		sunburst.Visible = true
+		vp.Visible = true
+		rarityPill.Visible = true
+		ribLbl.Text = "ยินดีด้วย! ได้ปลาตัวใหม่"
+		nameLbl.Text = fish.Name
+		nameLbl.TextColor3 = rColor
+		statLbl.Text = string.format(
+			"%s · HP %d · กัด %d · เกราะ %d · เร็ว %d",
+			spec and spec.Name or fish.Species,
+			fish.Stats and fish.Stats.HP or 100,
+			fish.Stats and fish.Stats.ATK or 15,
+			fish.Stats and fish.Stats.DEF or 10,
+			fish.Stats and fish.Stats.SPD or 14
+		)
+		skipBtn.Visible = false
+		okBtn.Visible = true
+	end
+
+	skipBtn.Activated:Connect(showFinalFish)
+	okBtn.Activated:Connect(function()
+		CloseGachaReveal()
+	end)
+
+	task.spawn(function()
+		-- Stage 1: Gentle egg wobble
+		for i = 1, 6 do
+			if revealed or not eggWhole.Parent then return end
+			eggWhole.Rotation = (i % 2 == 1) and -11 or 11
+			task.wait(0.11)
+		end
+		if revealed or not eggCracked.Parent then return end
+		eggWhole.Visible = false
+		eggCracked.Visible = true
+		eggCracked.Size = UDim2.fromOffset(216, 216)
+		TweenService:Create(eggCracked, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(196, 196) }):Play()
+		nameLbl.Text = "เปลือกไข่แตกร้าวแล้ว...!"
+		task.wait(0.45)
+		if revealed or not eggCracked.Parent then return end
+		TweenService:Create(eggCracked, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { ImageTransparency = 1 }):Play()
+		task.wait(0.24)
+		showFinalFish()
+	end)
+end
+
 function BettaUI.OnMatchEnd(data)
 	InCombat = false
 	CombatIsSpectator = false
@@ -4271,27 +5459,142 @@ function BettaUI.OnMatchEnd(data)
 			GOLD_ACCENT,
 			2.6
 		)
-	else
-		local won = (data.Won == true)
-		local sub = won
-			and string.format("%s  ·  รับ +%d เหรียญ  +%d แต้ม  +%d EXP", data.Reason or "", data.RewardCoins or 0, data.RewardPoints or 0, data.RewardExp or 0)
-			or string.format("%s  ·  ได้รับ +%d EXP ปลอบใจ ลองฝึกปลาแล้วมาสู้ใหม่นะ!", data.Reason or "", data.RewardExp or 0)
-		ShowBanner(
-			won and string.format("ไชโย! %s ชนะคว้าแชมป์!", data.WinnerName or "") or string.format("แพ้ให้กับ %s", data.WinnerName or ""),
-			sub,
-			won and Color3.fromRGB(74, 232, 148) or Color3.fromRGB(242, 92, 98),
-			2.8
-		)
+		task.delay(2.6, function()
+			if not InCombat then
+				if BattleHUD then BattleHUD.Visible = false end
+				if CenterBanner then CenterBanner.Visible = false end
+				if HeroCard then HeroCard.Visible = true end
+				if BottomDock then BottomDock.Visible = true end
+				RenderHeaderAndPanel()
+				if RightPanel then RightPanel.Visible = true end
+			end
+		end)
+		return
 	end
 
-	task.delay(2.6, function()
-		if not InCombat then
-			if BattleHUD then BattleHUD.Visible = false end
-			if CenterBanner then CenterBanner.Visible = false end
-			if HeroCard then HeroCard.Visible = true end
-			if BottomDock then BottomDock.Visible = true end
-			if HelperBanner and not IsHelperHidden then HelperBanner.Visible = true end
-			if RightPanel then RightPanel.Visible = true end
+	-- Restore main HUD underneath and display official Page 8 Victory Trophy / Defeat Flag Popup!
+	if BattleHUD then BattleHUD.Visible = false end
+	if CenterBanner then CenterBanner.Visible = false end
+	if HeroCard then HeroCard.Visible = true end
+	if BottomDock then BottomDock.Visible = true end
+	RenderHeaderAndPanel()
+	if RightPanel then RightPanel.Visible = true end
+
+	if not MatchResultBackdrop then
+		return
+	end
+	CloseMatchResultPopup()
+	IsMatchResultOpen = true
+	MatchResultBackdrop.Visible = true
+	SyncMenuMouseState()
+
+	AddModalBlocker(MatchResultBackdrop, nil)
+
+	local won = (data.Won == true)
+	local card = Instance.new("Frame")
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.fromScale(0.5, 0.5)
+	card.Size = UDim2.fromOffset(516, 412)
+	card.BackgroundTransparency = 1
+	card.ZIndex = 2
+	card.Parent = MatchResultBackdrop
+	AttachResponsiveScale(card)
+
+	CreateAssetImage(card, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), "window_bg_pattern", Enum.ScaleType.Stretch, 2)
+
+	local ribbon = CreateAssetImage(card, UDim2.fromOffset(332, 72), UDim2.new(0.5, 0, 0, -16), "header_ribbon_gold", Enum.ScaleType.Fit, 5)
+	ribbon.AnchorPoint = Vector2.new(0.5, 0)
+	local rLbl = CreateLabel(ribbon, UDim2.new(0.76, 0, 0.50, 0), UDim2.fromScale(0.12, 0.19), won and "ชนะสังเวียน!" or "ลองใหม่อีกครั้ง!", 16, Color3.fromRGB(48, 24, 4), true, Enum.TextXAlignment.Center)
+	rLbl.ZIndex = 6
+
+	local emblem = CreateAssetImage(card, UDim2.fromOffset(138, 138), UDim2.new(0.5, 0, 0, 56), won and "banner_victory_trophy" or "banner_defeat_flag", Enum.ScaleType.Fit, 5)
+	emblem.AnchorPoint = Vector2.new(0.5, 0)
+
+	local headline = CreateLabel(
+		card,
+		UDim2.new(1, -36, 0, 26),
+		UDim2.fromOffset(18, 200),
+		won and string.format("แชมป์สังเวียน: %s!", data.WinnerName or "") or string.format("พ่ายแพ้ให้กับ %s", data.WinnerName or ""),
+		17,
+		won and GOLD_ACCENT or Color3.fromRGB(255, 168, 168),
+		true,
+		Enum.TextXAlignment.Center
+	)
+	headline.ZIndex = 5
+
+	local reasonLbl = CreateLabel(card, UDim2.new(1, -40, 0, 22), UDim2.fromOffset(20, 228), data.Reason or "จบการแข่งขัน", 12, TEXT_MUTED, false, Enum.TextXAlignment.Center)
+	reasonLbl.ZIndex = 5
+
+	local rewardRow = Instance.new("Frame")
+	rewardRow.AnchorPoint = Vector2.new(0.5, 0)
+	rewardRow.Position = UDim2.new(0.5, 0, 0, 260)
+	rewardRow.Size = UDim2.fromOffset(420, 52)
+	rewardRow.BackgroundColor3 = Color3.fromRGB(12, 22, 42)
+	rewardRow.BorderSizePixel = 0
+	rewardRow.ZIndex = 5
+	rewardRow.Parent = card
+	AddCorner(rewardRow, 12)
+	AddStroke(rewardRow, won and GOLD_ACCENT or BORDER_SOFT, 1.4, 0.2)
+
+	if won then
+		CreateAssetImage(rewardRow, UDim2.fromOffset(28, 28), UDim2.fromOffset(24, 12), "icon_coin_gold", Enum.ScaleType.Fit, 6)
+		CreateLabel(rewardRow, UDim2.fromOffset(110, 28), UDim2.fromOffset(58, 12), string.format("+%d เหรียญ", data.RewardCoins or 0), 14, GOLD_ACCENT, true).ZIndex = 6
+		CreateAssetImage(rewardRow, UDim2.fromOffset(26, 26), UDim2.fromOffset(178, 13), "icon_star_gem", Enum.ScaleType.Fit, 6)
+		CreateLabel(rewardRow, UDim2.fromOffset(110, 28), UDim2.fromOffset(210, 12), string.format("+%d แต้ม", data.RewardPoints or 0), 14, Color3.fromRGB(148, 226, 255), true).ZIndex = 6
+		CreateLabel(rewardRow, UDim2.fromOffset(96, 28), UDim2.fromOffset(316, 12), string.format("+%d EXP", data.RewardExp or 0), 13, Color3.fromRGB(118, 248, 172), true).ZIndex = 6
+
+		-- Page 8 Coin Bounce Burst after showing reward totals!
+		local lowFX = CurrentProfile and CurrentProfile.Settings and CurrentProfile.Settings.LowFX
+		if not lowFX then
+			task.delay(0.18, function()
+				if not card.Parent then return end
+				for i = 1, 8 do
+					local cImg = CreateAssetImage(card, UDim2.fromOffset(28, 28), UDim2.new(0.5, 0, 0, 274), "icon_coin_gold", Enum.ScaleType.Fit, 9)
+					cImg.AnchorPoint = Vector2.new(0.5, 0.5)
+					local targetX = (i - 4.5) * 44
+					local peakY = 128 + math.random(-24, 16)
+					TweenService:Create(cImg, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+						Position = UDim2.new(0.5, targetX, 0, peakY),
+					}):Play()
+					task.delay(0.44, function()
+						if cImg.Parent then
+							local fade = TweenService:Create(cImg, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+								Position = UDim2.new(0.5, targetX, 0, peakY + 42),
+								ImageTransparency = 1,
+							})
+							fade:Play()
+							fade.Completed:Connect(function()
+								if cImg.Parent then cImg:Destroy() end
+							end)
+						end
+					end)
+				end
+			end)
+		end
+	else
+		CreateLabel(
+			rewardRow,
+			UDim2.new(1, -24, 1, 0),
+			UDim2.fromOffset(12, 0),
+			string.format("ได้รับ +%d EXP ปลอบใจ · ลองฝึกสเตตัสและอัปผังสกิลแล้วมาท้าดวลใหม่นะ!", data.RewardExp or 0),
+			12,
+			Color3.fromRGB(195, 224, 255),
+			true,
+			Enum.TextXAlignment.Center
+		).ZIndex = 6
+	end
+
+	local backBtn = CreateAssetButton(card, UDim2.fromOffset(196, 48), UDim2.fromOffset(48, 336), "กลับ", won and "btn_green" or "btn_blue", Color3.fromRGB(255, 255, 255), 14, 7)
+	local rematchBtn = CreateAssetButton(card, UDim2.fromOffset(210, 48), UDim2.fromOffset(260, 336), "แข่งอีกครั้ง", won and "btn_gold" or "btn_green", won and Color3.fromRGB(32, 20, 6) or Color3.fromRGB(255, 255, 255), 14, 7)
+
+	backBtn.Activated:Connect(function()
+		CloseMatchResultPopup()
+	end)
+	rematchBtn.Activated:Connect(function()
+		CloseMatchResultPopup()
+		local mode = (data.IsBotMatch == false) and "PvP" or "Bot"
+		if Callbacks.OnRequestDuel then
+			Callbacks.OnRequestDuel(mode)
 		end
 	end)
 end

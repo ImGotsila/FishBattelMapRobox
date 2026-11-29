@@ -24,32 +24,67 @@ end)
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
 local BettaConfig = require(SharedFolder:WaitForChild("BettaConfig"))
+local UIAssetMap = require(SharedFolder:WaitForChild("UIAssetMap"))
 local BettaUI = require(script.Parent:WaitForChild("BettaUI"))
+local SoundService = game:GetService("SoundService")
 
 local ActiveEmoteTrack: AnimationTrack? = nil
+local ActiveEmoteKey: string? = nil
+local CachedEmoteTracks: { [string]: AnimationTrack } = {}
 local EmoteMoveConn = nil
+local EmoteStoppedConn = nil
+local TwirlConn = nil
 
 local function StopActiveEmote()
 	if EmoteMoveConn then
 		EmoteMoveConn:Disconnect()
 		EmoteMoveConn = nil
 	end
+	if EmoteStoppedConn then
+		EmoteStoppedConn:Disconnect()
+		EmoteStoppedConn = nil
+	end
+	if TwirlConn then
+		TwirlConn:Disconnect()
+		TwirlConn = nil
+	end
 	if ActiveEmoteTrack then
 		pcall(function()
-			ActiveEmoteTrack:Stop(0.2)
-			ActiveEmoteTrack:Destroy()
+			ActiveEmoteTrack:Stop(0.18)
 		end)
 		ActiveEmoteTrack = nil
 	end
+	ActiveEmoteKey = nil
+	if BettaUI.SetActiveEmoteKey then
+		BettaUI.SetActiveEmoteKey(nil)
+	end
 end
 
-local function PlayCharacterEmote(emoteDef)
+LocalPlayer.CharacterAdded:Connect(function()
 	StopActiveEmote()
+	for _, tr in pairs(CachedEmoteTracks) do
+		pcall(function()
+			tr:Destroy()
+		end)
+	end
+	table.clear(CachedEmoteTracks)
+end)
+
+local function PlayCharacterEmote(emoteDef)
 	if not emoteDef then
+		StopActiveEmote()
 		return
 	end
+	-- Toggle off if tapping the same looping emote again (Page 6 rule)
+	if ActiveEmoteKey == emoteDef.Key then
+		StopActiveEmote()
+		return
+	end
+	StopActiveEmote()
+
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not hum then
 		return
 	end
@@ -59,25 +94,97 @@ local function PlayCharacterEmote(emoteDef)
 		animator.Parent = hum
 	end
 
-	local animId = (hum.RigType == Enum.HumanoidRigType.R6) and emoteDef.R6 or emoteDef.R15
-	if not animId then
+	local fallbackUri = (hum.RigType == Enum.HumanoidRigType.R6) and emoteDef.R6 or emoteDef.R15
+	local animId = UIAssetMap.GetAnimationUri(emoteDef.AssetKey or emoteDef.Key, fallbackUri)
+	if not animId or animId == "" then
 		return
 	end
 
-	local ok, track = pcall(function()
-		local anim = Instance.new("Animation")
-		anim.AnimationId = animId
-		return animator:LoadAnimation(anim)
-	end)
-	if ok and track then
+	local cacheKey = emoteDef.Key .. "_" .. animId
+	local track = CachedEmoteTracks[cacheKey]
+	if not track then
+		local ok, loaded = pcall(function()
+			local anim = Instance.new("Animation")
+			anim.AnimationId = animId
+			return animator:LoadAnimation(anim)
+		end)
+		if ok and loaded then
+			CachedEmoteTracks[cacheKey] = loaded
+			track = loaded
+		end
+	end
+
+	if track then
 		ActiveEmoteTrack = track
+		ActiveEmoteKey = emoteDef.Key
 		track.Priority = Enum.AnimationPriority.Action
+		track.Looped = (emoteDef.Looped == true)
 		track:Play(0.15)
+		if BettaUI.SetActiveEmoteKey then
+			BettaUI.SetActiveEmoteKey(emoteDef.Key)
+		end
+
+		if emoteDef.Spin360 and root and root:IsA("BasePart") then
+			local elapsed = 0
+			local dur = 0.68
+			local startCF = root.CFrame
+			TwirlConn = RunService.RenderStepped:Connect(function(dt)
+				elapsed += dt
+				if elapsed >= dur or not root.Parent then
+					if TwirlConn then
+						TwirlConn:Disconnect()
+						TwirlConn = nil
+					end
+					if not emoteDef.Looped then
+						StopActiveEmote()
+					end
+					return
+				end
+				local alpha = math.clamp(elapsed / dur, 0, 1)
+				local pos = root.Position
+				local _, baseYaw, _ = startCF:ToEulerAnglesYXZ()
+				root.CFrame = CFrame.new(pos) * CFrame.Angles(0, baseYaw + alpha * math.pi * 2, 0)
+			end)
+		end
+
+		if not emoteDef.Looped then
+			EmoteStoppedConn = track.Stopped:Connect(function()
+				if ActiveEmoteKey == emoteDef.Key then
+					StopActiveEmote()
+				end
+			end)
+		end
+
 		EmoteMoveConn = hum.Running:Connect(function(speed)
 			if speed > 1.5 then
 				StopActiveEmote()
 			end
 		end)
+	end
+end
+
+local function ApplyClientSettings(settings)
+	if typeof(settings) ~= "table" then
+		return
+	end
+	local volRatio = math.clamp((tonumber(settings.SoundVolume) or 80) / 100, 0, 1)
+	pcall(function()
+		for _, desc in ipairs(SoundService:GetDescendants()) do
+			if desc:IsA("Sound") then
+				local baseV = desc:GetAttribute("BaseVolume")
+				if typeof(baseV) ~= "number" then
+					baseV = desc.Volume
+					desc:SetAttribute("BaseVolume", baseV)
+				end
+				desc.Volume = baseV * volRatio
+			end
+		end
+	end)
+	local lowFX = (settings.LowFX == true)
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("ParticleEmitter") and desc.Name ~= "EveningFireflies" then
+			desc.Enabled = not lowFX
+		end
 	end
 end
 
@@ -307,11 +414,27 @@ BettaUI.Init({
 		end
 		for _, em in ipairs(BettaConfig.Emotes or {}) do
 			if em.Key == emoteKey then
+				local wasPlaying = (ActiveEmoteKey == em.Key)
 				PlayCharacterEmote(em)
-				BettaUI.ShowToast("แสดงท่าทาง: " .. em.Name, false)
+				if not wasPlaying then
+					BettaUI.ShowToast("แสดงท่าทาง: " .. em.Name, false)
+				end
 				break
 			end
 		end
+	end,
+	OnClaimDailyReward = function()
+		Remotes.ClaimDailyReward:FireServer()
+	end,
+	OnClaimIndexReward = function(speciesKey: string)
+		Remotes.ClaimIndexReward:FireServer(speciesKey)
+	end,
+	OnRedeemCode = function(codeText: string)
+		Remotes.RedeemCode:FireServer(codeText)
+	end,
+	OnSaveSettings = function(newSettings)
+		ApplyClientSettings(newSettings)
+		Remotes.SaveSettings:FireServer(newSettings)
 	end,
 	OnMenuStateChanged = function(isOpen: boolean)
 		MenuCameraFrozen = isOpen
@@ -340,7 +463,22 @@ BettaUI.SetMatchConfig(MatchConfig)
 
 Remotes.UpdatePlayerData.OnClientEvent:Connect(function(profile)
 	CurrentProfile = profile
+	if profile and profile.Settings then
+		ApplyClientSettings(profile.Settings)
+	end
 	BettaUI.UpdateProfile(profile)
+end)
+
+Remotes.RollGacha.OnClientEvent:Connect(function(payload)
+	if BettaUI.OnGachaReveal then
+		BettaUI.OnGachaReveal(payload)
+	end
+end)
+
+Remotes.RedeemCode.OnClientEvent:Connect(function(payload)
+	if BettaUI.OnRedeemCodeResult then
+		BettaUI.OnRedeemCodeResult(payload)
+	end
 end)
 
 Remotes.Notify.OnClientEvent:Connect(function(message: string, isError: boolean)
@@ -409,7 +547,8 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		BettaUI.CloseTopMenu()
 		return
 	end
-	if gameProcessed or not CurrentProfile then
+	-- Pause F, J, V, G and all gameplay hotkeys when chatting or typing in a TextBox (Page 5 & Page 10 rule)
+	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil or not CurrentProfile then
 		return
 	end
 	if BettaUI.IsAnyMenuOpen() then
