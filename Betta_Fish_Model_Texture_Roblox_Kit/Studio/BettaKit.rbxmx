@@ -1,0 +1,500 @@
+<?xml version='1.0' encoding='utf-8'?>
+<roblox version="4">
+  <Item class="Model" referent="RBX1">
+    <Properties>
+      <string name="Name">BettaKit</string>
+    </Properties>
+    <Item class="ModuleScript" referent="RBX2">
+      <Properties>
+        <string name="Name">Setup</string>
+        <ProtectedString name="Source">-- Run in the Studio Command Bar in edit mode after importing the models.
+local S={}
+local breeds={"Plakat","Halfmoon","Crowntail","DumboEar","DoubleTail","GiantPlakat"}
+local basic={"Body","Dorsal","Anal","Pectoral_L","Pectoral_R","Pelvic_L","Pelvic_R","Gill_L","Gill_R","Eye_L","Eye_R","Nostril_L","Nostril_R","MouthLine","UpperLip","LowerLip"}
+local Storage=game:GetService("ServerStorage")
+local function folder(parent,name)
+    local value=parent:FindFirstChild(name)
+    if value then
+        assert(value:IsA("Folder") and value:GetAttribute("BettaKitOwned"),"Name already in use: "..value:GetFullName())
+        return value
+    end
+    value=Instance.new("Folder");value.Name=name;value:SetAttribute("BettaKitOwned",true);value.Parent=parent
+    return value
+end
+local function replace(parent,item,name)
+    local old=parent:FindFirstChild(name)
+    if old then
+        assert(old:GetAttribute("BettaKitOwned"),"Name already in use: "..old:GetFullName())
+        old:Destroy()
+    end
+    item.Name=name;item:SetAttribute("BettaKitOwned",true);item.Parent=parent
+end
+local function locate(name,archive)
+    local staging=workspace:FindFirstChild("BettaImports")
+    local list={}
+    local function search(container)
+        for _,v in ipairs(container:GetChildren()) do
+            if v.Name==name and v:IsA("Model") then table.insert(list,v) end
+        end
+    end
+    if staging then search(staging) end
+    search(workspace)
+    assert(#list&lt;=1,"Duplicate import: "..name)
+    return list[1] or archive:FindFirstChild(name)
+end
+local function canonicalPart(model,name)
+    local direct, wrapped = {}, {}
+    local function named(value)
+        return value == name or value == name.."_geo" or value == name.."_Node"
+    end
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("MeshPart") then
+            if named(p.Name) then
+                table.insert(direct, p)
+            elseif p.Parent:IsA("Model") and named(p.Parent.Name) then
+                table.insert(wrapped, p)
+            end
+        end
+    end
+    local matches = #direct &gt; 0 and direct or wrapped
+    assert(#matches==1,"Expected one MeshPart "..name.." in "..model.Name..", found "..#matches..". Turn off Merge Meshes.")
+    return matches[1]
+end
+local function surface(p)
+    local sa=p:FindFirstChildWhichIsA("SurfaceAppearance")
+    if sa and sa.ColorMap~="" then
+        sa=sa:Clone()
+    else
+        assert(p.TextureID~="",p:GetFullName()..": missing PBR ColorMap. Add the PNG from Textures in Studio.")
+        sa=Instance.new("SurfaceAppearance");sa.ColorMap=p.TextureID
+        warn("BettaKit used TextureID on "..p.Name.."; assign the matching NormalMap in edit mode for full detail.")
+    end
+    sa.AlphaMode=Enum.AlphaMode.Overlay;sa.Color=Color3.new(1,1,1)
+    return sa
+end
+local function group(n)
+    if n=="Body" then return "Body" end
+    if n:match("^Gill_") or n:match("^Pelvic_") then return "Accent" end
+    if n:match("^Tail") or n:match("^Pectoral_") or n=="Dorsal" or n=="Anal" then return "Fin" end
+    return "Fixed"
+end
+local function stageModel(source,breed)
+    local copy=source:Clone()
+    local ok,res=pcall(function()
+        local names=table.clone(basic)
+        if breed=="DoubleTail" then table.insert(names,"TailUpper");table.insert(names,"TailLower")
+        else table.insert(names,"Tail") end
+        local bones={}
+        for _,o in ipairs(copy:GetDescendants()) do
+            if o:IsA("Bone") then bones[o.Name]=true end
+        end
+        assert(bones.FaceAnchor and bones.RestRoot,"Missing skeleton on "..breed..". Import as Custom, with Keep Zero Influence Bones.")
+        for _,name in ipairs(names) do
+            local p=canonicalPart(copy,name);p.Name=name
+            p:SetAttribute("ColorZone",group(name))
+            if group(name)=="Fin" or name:match("^Pelvic_") then
+                assert(bones[name.."_Base"] and bones[name.."_Tip"],"Missing fin bones: "..breed.."/"..name)
+            end
+        end
+        for _,o in ipairs(copy:GetDescendants()) do
+            if o:IsA("BasePart") then
+                o.Anchored=true;o.CanCollide=false;o.CanTouch=false;o.Massless=true
+            elseif o:IsA("AnimationController") then o:Destroy() end
+        end
+        local body=canonicalPart(copy,"Body")
+        copy.PrimaryPart=body;copy:SetAttribute("Breed",breed)
+        local solid=Instance.new("Folder");solid.Name="Solid"
+        local b=surface(body);b.Name="Body";b.Parent=solid
+        local f=surface(canonicalPart(copy,breed=="DoubleTail" and "TailUpper" or "Tail"));f.Name="Fins";f.Parent=solid
+        return solid
+    end)
+    if not ok then copy:Destroy();error(res,0) end
+    return copy,res
+end
+local function stageBank(source)
+    local bank={}
+    for _,pattern in ipairs({"Butterfly","Marble"}) do
+        local container=Instance.new("Folder");container.Name=pattern
+        for _,stem in ipairs({"Body","Fins"}) do
+            local part=canonicalPart(source,pattern.."_"..stem)
+            local sa=surface(part);sa.Name=stem;sa.Parent=container
+        end
+        bank[pattern]=container
+    end
+    return bank
+end
+local function archiveSource(src,archive)
+    if src.Parent==archive then return end
+    local previous=archive:FindFirstChild(src.Name)
+    if previous then
+        -- Preserve an earlier import when the user brings in a revised one.
+        local i=1
+        while archive:FindFirstChild(src.Name.."_previous_"..i) do i=i+1 end
+        previous.Name=src.Name.."_previous_"..i
+    end
+    src.Parent=archive
+end
+function S.Install(showDemo)
+    assert(not game:GetService("RunService"):IsRunning(),"Stop Play before installing")
+    local assets=folder(Storage,"BettaAssets")
+    local templates=folder(assets,"Templates");local looks=folder(assets,"Looks")
+    local archive=folder(assets,"ImportSources")
+    for _,breed in ipairs(breeds) do
+        local m=locate(breed,archive);local bank=locate("Looks_"..breed,archive)
+        if m then
+            local copy,solid=stageModel(m,breed)
+            local patterns=bank and stageBank(bank) or {}
+            local b=folder(looks,breed)
+            replace(b,solid,"Solid")
+            for name,value in pairs(patterns) do replace(b,value,name) end
+            replace(templates,copy,breed);archiveSource(m,archive)
+            if bank then archiveSource(bank,archive) end
+            print("BettaKit: "..breed..(bank and " / 3 patterns" or " / Solid"))
+        elseif bank then warn("Import the fish model for "..breed.." before its pattern bank.") end
+    end
+    assert(#templates:GetChildren()&gt;0,"No fish imported. Put e.g. Halfmoon and Looks_Halfmoon in Workspace, then run Install again.")
+    local kit=script.Parent
+    local service=kit:WaitForChild("BettaService"):Clone()
+    replace(game:GetService("ServerScriptService"),service,"BettaService")
+    local client=kit:WaitForChild("FinMotion"):Clone();client.Disabled=false
+    replace(game:GetService("StarterPlayer").StarterPlayerScripts,client,"BettaFinMotion")
+    local demo=kit:WaitForChild("Showcase"):Clone();demo.Disabled=not showDemo
+    replace(game:GetService("ServerScriptService"),demo,"BettaShowcase")
+    print("BettaKit installed. "..#templates:GetChildren().." breeds. Demo: "..tostring(showDemo==true)..". Press Play.")
+    return #templates:GetChildren()
+end
+return S
+</ProtectedString>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="RBX3">
+      <Properties>
+        <string name="Name">BettaService</string>
+        <ProtectedString name="Source">local Http = game:GetService("HttpService")
+local Tags = game:GetService("CollectionService")
+local Storage = game:GetService("ServerStorage")
+local G = require(script:WaitForChild("Genes"))
+local Fish = {Genes = G}
+local function assets()
+    return assert(Storage:FindFirstChild("BettaAssets"), "Run BettaKit.Setup.Install in Studio edit mode first")
+end
+
+function Fish.Available(breed, pattern)
+    local a = assets()
+    local templates, looks = a:FindFirstChild("Templates"), a:FindFirstChild("Looks")
+    local b = looks and looks:FindFirstChild(breed)
+    local p = b and b:FindFirstChild(pattern)
+    return (templates and templates:FindFirstChild(breed) and p and p:FindFirstChild("Body") and p:FindFirstChild("Fins")) ~= nil
+end
+
+function Fish.ReadDNA(fish)
+    local json = assert(fish:GetAttribute("BettaDNA"), "Fish has no BettaDNA")
+    return G.Validate(Http:JSONDecode(json))
+end
+
+function Fish.ApplyDNA(model, dna)
+    local v = G.Express(dna)
+    assert(model:GetAttribute("Breed") == v.Breed, "Different morph; use Spawn with this DNA")
+    assert(Fish.Available(v.Breed,v.Pattern), "Missing templates or Looks_" .. v.Breed .. " for " .. v.Pattern)
+    local folder = assets().Looks[v.Breed][v.Pattern]
+    for _, part in ipairs(model:GetDescendants()) do
+        if part:IsA("MeshPart") then
+            local zone = part:GetAttribute("ColorZone")
+            if zone == "Body" or zone == "Fin" or zone == "Accent" then
+                local sa = part:FindFirstChildWhichIsA("SurfaceAppearance")
+                local surface = zone == "Body" and "Body" or "Fins"
+                if not sa or sa:GetAttribute("BettaPattern") ~= v.Pattern then
+                    local replacement = folder[surface]:Clone()
+                    replacement.Name = "FishSurface"
+                    replacement:SetAttribute("BettaPattern",v.Pattern)
+                    if sa then sa:Destroy() end
+                    replacement.Parent = part
+                    sa = replacement
+                end
+                sa.Color = v[zone]
+                part.Color = zone == "Accent" and v.Fin or v.Accent
+                part.Transparency = 0
+            end
+        end
+    end
+    model:SetAttribute("Pattern",v.Pattern)
+    model:SetAttribute("BodyColor",v.Body)
+    model:SetAttribute("FinColor",v.Fin)
+    model:SetAttribute("AccentColor",v.Accent)
+    model:SetAttribute("BettaDNA",Http:JSONEncode(dna))
+    return model
+end
+
+function Fish.Spawn(dna, pose, parent)
+    local v = G.Express(dna)
+    assert(Fish.Available(v.Breed,v.Pattern), "Import " .. v.Breed .. " and its pattern bank first")
+    local m = assets().Templates[v.Breed]:Clone()
+    local success, err = pcall(function()
+        m.Name = v.Breed
+        m:SetAttribute("Breed",v.Breed)
+        m:SetAttribute("FinSpeed",1)
+        m:SetAttribute("FinStrength",1)
+        m:SetAttribute("FinPhase",Random.new():NextNumber(0,2*math.pi))
+        m.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+        Fish.ApplyDNA(m,dna)
+        m:PivotTo(pose or CFrame.new())
+        Tags:AddTag(m,"BettaSwimmer")
+        m.Parent = parent or workspace
+    end)
+    if not success then m:Destroy(); error(err,2) end
+    return m
+end
+
+function Fish.SetPreset(model,preset)
+    local old = Fish.ReadDNA(model)
+    local dna = G.Founder(old.Morph[1],preset)
+    dna.Morph = old.Morph
+    return Fish.ApplyDNA(model,dna)
+end
+
+function Fish.Breed(mother,father,pose,parent,rng)
+    local child = G.Cross(Fish.ReadDNA(mother),Fish.ReadDNA(father),rng)
+    return Fish.Spawn(child,pose,parent),child
+end
+return Fish
+</ProtectedString>
+      </Properties>
+      <Item class="ModuleScript" referent="RBX4">
+        <Properties>
+          <string name="Name">Genes</string>
+          <ProtectedString name="Source">-- Server-side, game-defined two-allele inheritance.
+local G = {}
+G.Breeds = {"Plakat", "Halfmoon", "Crowntail", "DumboEar", "DoubleTail", "GiantPlakat"}
+G.Patterns = {"Solid", "Butterfly", "Marble"}
+G.Colors = {
+    Ruby = Color3.fromRGB(205, 40, 68),
+    Rose = Color3.fromRGB(242, 129, 182),
+    Pearl = Color3.fromRGB(238, 235, 221),
+    Sapphire = Color3.fromRGB(70, 126, 234),
+    Navy = Color3.fromRGB(52, 65, 108),
+    Ice = Color3.fromRGB(167, 221, 240),
+    Jade = Color3.fromRGB(85, 196, 156),
+    Teal = Color3.fromRGB(38, 157, 166),
+    Gold = Color3.fromRGB(241, 181, 71),
+    Coral = Color3.fromRGB(241, 121, 91),
+    Violet = Color3.fromRGB(170, 124, 224),
+    Plum = Color3.fromRGB(129, 74, 148),
+    Copper = Color3.fromRGB(189, 121, 83),
+    Wine = Color3.fromRGB(162, 60, 88),
+    Graphite = Color3.fromRGB(85, 92, 106),
+}
+G.Presets = {
+    Ruby = {"Ruby", "Rose", "Pearl", "Solid"},
+    Sapphire = {"Sapphire", "Navy", "Ice", "Butterfly"},
+    Jade = {"Jade", "Teal", "Gold", "Butterfly"},
+    Koi = {"Pearl", "Coral", "Ruby", "Marble"},
+    Orchid = {"Violet", "Rose", "Pearl", "Butterfly"},
+    Midnight = {"Navy", "Plum", "Ice", "Marble"},
+    Copper = {"Copper", "Wine", "Gold", "Solid"},
+    Glacier = {"Ice", "Teal", "Pearl", "Butterfly"},
+    Lotus = {"Rose", "Pearl", "Plum", "Marble"},
+    Mustard = {"Teal", "Gold", "Navy", "Butterfly"},
+    Samurai = {"Graphite", "Wine", "Pearl", "Marble"},
+    Solar = {"Gold", "Coral", "Copper", "Solid"},
+}
+
+local loci = {"Morph", "Body", "Fin", "Accent", "Pattern"}
+local function rank(value, choices)
+    for i, item in ipairs(choices) do
+        if value == item then return i end
+    end
+    return nil
+end
+
+function G.Validate(dna)
+    assert(type(dna) == "table", "DNA must be a table")
+    for _, locus in ipairs(loci) do
+        local pair = dna[locus]
+        assert(type(pair) == "table" and #pair == 2, "Missing allele pair: " .. locus)
+        for i = 1, 2 do
+            local value = pair[i]
+            if locus == "Morph" then assert(rank(value, G.Breeds), "Unknown morph")
+            elseif locus == "Pattern" then assert(rank(value, G.Patterns), "Unknown pattern")
+            else assert(G.Colors[value], "Unknown color allele: " .. tostring(value)) end
+        end
+    end
+    return dna
+end
+
+function G.Founder(breed, preset)
+    local p = assert(G.Presets[preset], "Unknown preset: " .. tostring(preset))
+    return G.Validate({Morph={breed,breed}, Body={p[1],p[1]}, Fin={p[2],p[2]},
+        Accent={p[3],p[3]}, Pattern={p[4],p[4]}})
+end
+
+function G.Cross(a, b, rng)
+    G.Validate(a)
+    G.Validate(b)
+    rng = rng or Random.new()
+    local baby = {}
+    for _, locus in ipairs(loci) do
+        baby[locus] = {a[locus][rng:NextInteger(1,2)], b[locus][rng:NextInteger(1,2)]}
+        -- Randomize expression order for the morph, retaining both parental alleles.
+        if rng:NextInteger(0,1) == 1 then
+            baby[locus][1], baby[locus][2] = baby[locus][2], baby[locus][1]
+        end
+    end
+    return baby
+end
+
+function G.Express(dna)
+    G.Validate(dna)
+    local function color(pair)
+        return G.Colors[pair[1]]:Lerp(G.Colors[pair[2]], 0.5)
+    end
+    local p = dna.Pattern
+    local pattern = G.Patterns[math.max(rank(p[1],G.Patterns),rank(p[2],G.Patterns))]
+    return {Breed=dna.Morph[1], Pattern=pattern,
+        Body=color(dna.Body), Fin=color(dna.Fin), Accent=color(dna.Accent)}
+end
+return G
+</ProtectedString>
+        </Properties>
+      </Item>
+    </Item>
+    <Item class="LocalScript" referent="RBX5">
+      <Properties>
+        <string name="Name">FinMotion</string>
+        <ProtectedString name="Source">-- Per-client display of the same server-authored fish. No published AnimationId is needed.
+local Tags = game:GetService("CollectionService")
+local Run = game:GetService("RunService")
+local TAU = 2*math.pi
+local enabled = {}
+local ID = CFrame.new()
+local function neutral(st)
+    for _, part in ipairs(st.joints) do
+        if part.bone.Parent then part.bone.Transform = ID end
+    end
+    st.posed = false
+end
+local function stop(m)
+    local st = enabled[m]
+    if not st then return end
+    for _, c in ipairs(st.links) do c:Disconnect() end
+    neutral(st)
+    enabled[m] = nil
+end
+local function start(m)
+    if enabled[m] or not m:IsA("Model") then return end
+    local st = {dirty=true,joints={},links={},posed=false}
+    enabled[m] = st
+    local function changed(o) if o:IsA("Bone") then st.dirty=true end end
+    table.insert(st.links,m.DescendantAdded:Connect(changed))
+    table.insert(st.links,m.DescendantRemoving:Connect(changed))
+    table.insert(st.links,m.AncestryChanged:Connect(function()
+        if not m:IsDescendantOf(workspace) then stop(m) end
+    end))
+end
+local function rebuild(m,st)
+    neutral(st)
+    st.dirty=false
+    st.joints={}
+    local at,all = {},{}
+    for _, b in ipairs(m:GetDescendants()) do
+        if b:IsA("Bone") then
+            at[b.Name] = b
+            table.insert(all,b)
+        end
+    end
+    local tail=at.Tail_Base or at.TailUpper_Base
+    local face=at.FaceAnchor
+    if not (tail and face and at.Pectoral_L_Base and at.Pectoral_R_Base and at.Dorsal_Base and at.Anal_Base) then return end
+    local tailPos=tail.WorldPosition
+    if at.TailLower_Base then tailPos=(tailPos+at.TailLower_Base.WorldPosition)*.5 end
+    local f=tailPos-face.WorldPosition
+    local across=at.Pectoral_R_Base.WorldPosition-at.Pectoral_L_Base.WorldPosition
+    if f.Magnitude&lt;.0001 or across.Magnitude&lt;.0001 then return end
+    f=f.Unit
+    local up=f:Cross(across)
+    if up.Magnitude&lt;.0001 then return end
+    up=up.Unit
+    if up:Dot(at.Dorsal_Base.WorldPosition-at.Anal_Base.WorldPosition)&lt;0 then up=-up end
+    local breed=m:GetAttribute("Breed")
+    for _, b in ipairs(all) do
+        local key,suffix=b.Name:match("^(.-)_([A-Za-z]+)$")
+        if suffix=="Base" or suffix=="Tip" then
+            local tip=suffix=="Tip"
+            local side=(key:sub(-2)=="_L") and -1 or 1
+            local x,z,rate=0,0,1
+            if key:sub(1,4)=="Tail" then
+                z=tip and .28 or .17
+                if key=="TailLower" then z=z*.88 end
+            elseif key=="Dorsal" or key=="Anal" then
+                x=(tip and .14 or .08)*(key=="Anal" and -1 or 1)
+            elseif key:sub(1,8)=="Pectoral" then
+                x=side*(tip and .09 or .06);z=side*(tip and .22 or .16);rate=2
+                if breed=="DumboEar" then x=x*1.24;z=z*1.16;rate=1.42 end
+            elseif key:sub(1,6)=="Pelvic" then x=side*(tip and .13 or .075)
+            end
+            if x~=0 or z~=0 then
+                local frame=b.WorldCFrame
+                table.insert(st.joints,{bone=b,x=x,z=z,rate=rate,lag=tip and .22 or .045,
+                    longAxis=frame:VectorToObjectSpace(f),upAxis=frame:VectorToObjectSpace(up)})
+            end
+        end
+    end
+end
+Tags:GetInstanceAddedSignal("BettaSwimmer"):Connect(start)
+Tags:GetInstanceRemovedSignal("BettaSwimmer"):Connect(stop)
+for _,m in ipairs(Tags:GetTagged("BettaSwimmer")) do start(m) end
+Run.PreSimulation:Connect(function(dt)
+    local camera=workspace.CurrentCamera
+    local now=workspace:GetServerTimeNow()
+    for m,st in pairs(enabled) do
+        if st.dirty then rebuild(m,st) end
+        local visible=camera and (m:GetPivot().Position-camera.CFrame.Position).Magnitude&lt;180
+        local strength=math.clamp(m:GetAttribute("FinStrength") or 1,0,2)
+        local speed=math.clamp(m:GetAttribute("FinSpeed") or 1,0,4)
+        if visible and strength&gt;0 and speed&gt;0 then
+            if not st.clock then st.clock=(now*.72*TAU+(m:GetAttribute("FinPhase") or 0))%(TAU*100) end
+            st.clock=st.clock+dt*.72*TAU*speed
+            for _, j in ipairs(st.joints) do
+                local phase=st.clock*j.rate
+                local a=math.sin(phase)+j.lag*(math.cos(phase)-math.cos(2*phase))
+                j.bone.Transform=CFrame.fromAxisAngle(j.longAxis,j.x*a*strength)*CFrame.fromAxisAngle(j.upAxis,j.z*a*strength)
+            end
+            st.posed=true
+        elseif st.posed then neutral(st) end
+    end
+end)
+</ProtectedString>
+        <bool name="Disabled">true</bool>
+      </Properties>
+    </Item>
+    <Item class="Script" referent="RBX6">
+      <Properties>
+        <string name="Name">Showcase</string>
+        <ProtectedString name="Source">local F=require(game:GetService("ServerScriptService"):WaitForChild("BettaService"))
+if workspace:FindFirstChild("BettaColorShowcase") then return end
+local parent=Instance.new("Folder"); parent.Name="BettaColorShowcase";parent.Parent=workspace
+local choices={{"Ruby","Sapphire"},{"Jade","Koi"},{"Orchid","Midnight"},{"Copper","Glacier"},{"Lotus","Mustard"},{"Samurai","Solar"}}
+local parents={}
+for i,breed in ipairs(F.Genes.Breeds) do
+    for j,preset in ipairs(choices[i]) do
+        local dna=F.Genes.Founder(breed,preset)
+        if F.Available(breed,F.Genes.Express(dna).Pattern) then
+            local fish=F.Spawn(dna,CFrame.new((i-3.5)*10,5,-(j-1)*8),parent)
+            fish.Name=breed.."_"..preset
+            table.insert(parents,fish)
+        end
+    end
+end
+if #parents&gt;=2 then
+    local baby=F.Genes.Cross(F.ReadDNA(parents[1]),F.ReadDNA(parents[#parents]),Random.new(42))
+    local v=F.Genes.Express(baby)
+    if F.Available(v.Breed,v.Pattern) then
+        local child=F.Spawn(baby,CFrame.new(0,5,-17),parent)
+        child.Name="Offspring_example"
+    end
+end
+</ProtectedString>
+        <bool name="Disabled">true</bool>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>

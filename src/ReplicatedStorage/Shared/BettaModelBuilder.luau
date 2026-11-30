@@ -1,8 +1,17 @@
 -- ReplicatedStorage/Shared/BettaModelBuilder (ModuleScript)
--- Sculpted 3D Betta fish models oriented so -Z is forward.
--- Uses SpecialMesh Sphere ellipses for organic curved fins, Foil scales, snout, gill covers, and 3-layer eyes.
+-- Builds 3D Betta fish models oriented so -Z is forward (nose-first for TankManager, CombatManager, JarToolManager, BettaUI).
+-- Automatically uses the imported 6-breed rigged MeshPart/Bone/SurfaceAppearance models from
+-- ServerStorage.BettaAssets (server) or ReplicatedStorage.BettaClientAssets (client ViewportFrames)
+-- whenever available, and falls back seamlessly to the sculpted procedural model before GLB import.
+
+local CollectionService = game:GetService("CollectionService")
+local HttpService = game:GetService("HttpService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
 
 local BettaConfig = require(script.Parent.BettaConfig)
+local BettaGenes = require(script.Parent.BettaGenes)
 
 local BettaModelBuilder = {}
 
@@ -52,6 +61,211 @@ local function WeldToBody(part: BasePart, body: BasePart)
 	weld.Parent = part
 end
 
+local function GetBettaAssetContainer(): Folder?
+	if RunService:IsServer() then
+		local assets = ServerStorage:FindFirstChild("BettaAssets")
+		if assets and assets:IsA("Folder") then
+			return assets
+		end
+	end
+	local clientAssets = ReplicatedStorage:FindFirstChild("BettaClientAssets")
+	if clientAssets and clientAssets:IsA("Folder") then
+		return clientAssets
+	end
+	return nil
+end
+
+local function AlignRiggedPivotNoseForward(model: Model, body: BasePart)
+	local bones = {}
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("Bone") then
+			bones[desc.Name] = desc
+		end
+	end
+	local face = bones.FaceAnchor
+	local tail = bones.Tail_Base or bones.TailUpper_Base
+	if not (face and tail) then
+		-- Standard GLB orientation from Betta_Fish_Model_Texture_Roblox_Kit: head along -X -> pivot +90 deg Y maps -X to -Z
+		body.PivotOffset = CFrame.Angles(0, math.rad(90), 0)
+		return
+	end
+	local tailPos = tail.WorldPosition
+	if bones.TailLower_Base then
+		tailPos = (tailPos + bones.TailLower_Base.WorldPosition) * 0.5
+	end
+	local worldForward = face.WorldPosition - tailPos
+	if worldForward.Magnitude < 0.0001 then
+		body.PivotOffset = CFrame.Angles(0, math.rad(90), 0)
+		return
+	end
+	local worldUp = Vector3.yAxis
+	if bones.Dorsal_Base and bones.Anal_Base then
+		local u = bones.Dorsal_Base.WorldPosition - bones.Anal_Base.WorldPosition
+		if u.Magnitude > 0.0001 then
+			worldUp = u.Unit
+		end
+	end
+	local localForward = body.CFrame:VectorToObjectSpace(worldForward).Unit
+	local localUp = body.CFrame:VectorToObjectSpace(worldUp).Unit
+	body.PivotOffset = CFrame.lookAt(Vector3.zero, localForward, localUp)
+end
+
+local function TryBuildRiggedBettaModel(bettaData, scale: number, isAnchored: boolean): Model?
+	local assets = GetBettaAssetContainer()
+	if not assets then
+		return nil
+	end
+	local templates = assets:FindFirstChild("Templates")
+	local looks = assets:FindFirstChild("Looks")
+	if not (templates and looks) then
+		return nil
+	end
+
+	local speciesKey = (bettaData and bettaData.Species) or "Plakat"
+	local speciesInfo = BettaConfig.Species[speciesKey]
+	local rawDNA = bettaData and bettaData.DNA
+	local dna = rawDNA and BettaGenes.Deserialize(rawDNA) or nil
+	local hasExplicitDNA = (dna ~= nil)
+
+	if not dna then
+		local breed = (speciesInfo and speciesInfo.ModelBreed) or BettaGenes.MapGameSpeciesToBreed(speciesKey)
+		local preset = (bettaData and type(bettaData.Preset) == "string" and BettaGenes.Presets[bettaData.Preset])
+			and bettaData.Preset
+			or (speciesInfo and speciesInfo.DefaultPreset)
+			or BettaGenes.DefaultPresetForSpecies(speciesKey)
+		dna = BettaGenes.Founder(breed, preset)
+	end
+
+	local expressed = BettaGenes.Express(dna)
+	local template = templates:FindFirstChild(expressed.Breed)
+	if not (template and template:IsA("Model")) then
+		return nil
+	end
+
+	local breedLooks = looks:FindFirstChild(expressed.Breed)
+	local activePattern = expressed.Pattern
+	local patternFolder = breedLooks and breedLooks:FindFirstChild(activePattern)
+	if not (patternFolder and patternFolder:FindFirstChild("Body") and patternFolder:FindFirstChild("Fins")) then
+		activePattern = "Solid"
+		patternFolder = breedLooks and breedLooks:FindFirstChild("Solid")
+	end
+	if not (patternFolder and patternFolder:FindFirstChild("Body") and patternFolder:FindFirstChild("Fins")) then
+		return nil
+	end
+
+	local bodySA = patternFolder:FindFirstChild("Body")
+	local finsSA = patternFolder:FindFirstChild("Fins")
+	if not (
+		bodySA
+		and bodySA:IsA("SurfaceAppearance")
+		and bodySA:GetAttribute("HasColorMap") ~= false
+		and finsSA
+		and finsSA:IsA("SurfaceAppearance")
+		and finsSA:GetAttribute("HasColorMap") ~= false
+	) then
+		return nil
+	end
+
+	local zoneColors = {
+		Body = expressed.Body,
+		Fin = expressed.Fin,
+		Accent = expressed.Accent,
+	}
+
+	-- If legacy/NPC caller supplied only a custom RGB color without DNA, tint harmoniously from that RGB
+	if not hasExplicitDNA and bettaData and typeof(bettaData.Color) == "table" and bettaData.Color.R then
+		local baseCol = ColorFromTable(bettaData.Color, expressed.Body)
+		local h, sat, val = baseCol:ToHSV()
+		zoneColors.Body = baseCol
+		zoneColors.Fin = Color3.fromHSV((h + 0.05) % 1, math.clamp(sat * 0.94, 0.35, 1), math.clamp(val * 1.06, 0.42, 1))
+		zoneColors.Accent = Color3.fromHSV((h + 0.14) % 1, math.clamp(sat * 0.90, 0.32, 1), math.clamp(val * 0.96, 0.38, 1))
+	end
+
+	local model = template:Clone()
+	model.Name = (bettaData and bettaData.Name) or expressed.Breed
+
+	local body = model:FindFirstChild("Body", true)
+	if not (body and body:IsA("BasePart")) then
+		body = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+	end
+	if not body then
+		model:Destroy()
+		return nil
+	end
+	model.PrimaryPart = body
+
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("MeshPart") then
+			local zone = desc:GetAttribute("ColorZone") or BettaGenes.GetColorZone(desc.Name)
+			desc:SetAttribute("ColorZone", zone)
+			if zone == "Body" or zone == "Fin" or zone == "Accent" then
+				local sa = desc:FindFirstChildWhichIsA("SurfaceAppearance")
+				local srcSA = (zone == "Body") and bodySA or finsSA
+				if not sa or sa:GetAttribute("BettaPattern") ~= activePattern then
+					local replacement = srcSA:Clone()
+					replacement.Name = "FishSurface"
+					replacement:SetAttribute("BettaPattern", activePattern)
+					if sa then
+						sa:Destroy()
+					end
+					replacement.Parent = desc
+					sa = replacement
+				end
+				-- AlphaMode = Enum.AlphaMode.Overlay is inherited from Edit-mode staged Looks templates
+				sa.Color = zoneColors[zone]
+				desc.Color = (zone == "Accent") and zoneColors.Fin or zoneColors.Accent
+				desc.Transparency = 0
+			end
+		end
+		if desc:IsA("BasePart") then
+			desc.Anchored = isAnchored
+			desc.CanCollide = false
+			desc.CanQuery = false
+			desc.CanTouch = false
+			desc.Massless = true
+		end
+	end
+
+	if not isAnchored then
+		for _, desc in ipairs(model:GetDescendants()) do
+			if desc:IsA("BasePart") and desc ~= body then
+				WeldToBody(desc, body)
+			end
+		end
+	end
+
+	AlignRiggedPivotNoseForward(model, body)
+
+	-- Normalize GLB scale (~5.3..8.1 studs) to fit tanks, carry jars, arena, and UI viewports smoothly
+	local extents = model:GetExtentsSize()
+	local longest = math.max(extents.X, extents.Y, extents.Z, 1)
+	local desiredFactor = math.min(0.36 * scale, (2.40 * scale) / longest)
+	if desiredFactor > 0.01 then
+		pcall(function()
+			model:ScaleTo(desiredFactor)
+		end)
+	end
+
+	model:SetAttribute("Breed", expressed.Breed)
+	model:SetAttribute("Pattern", activePattern)
+	model:SetAttribute("BodyColor", zoneColors.Body)
+	model:SetAttribute("FinColor", zoneColors.Fin)
+	model:SetAttribute("AccentColor", zoneColors.Accent)
+	model:SetAttribute("FinSpeed", (bettaData and tonumber(bettaData.FinSpeed)) or 1)
+	model:SetAttribute("FinStrength", (bettaData and tonumber(bettaData.FinStrength)) or 1)
+	model:SetAttribute("FinPhase", Random.new():NextNumber(0, 2 * math.pi))
+	pcall(function()
+		model:SetAttribute("BettaDNA", HttpService:JSONEncode(dna))
+		model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+	end)
+
+	if RunService:IsServer() then
+		CollectionService:AddTag(model, "BettaSwimmer")
+	end
+
+	return model
+end
+
 function BettaModelBuilder.CreateFishModel(bettaData, scale: number?, anchored: boolean?)
 	local s = scale or 1.0
 	local isAnchored = (anchored ~= false)
@@ -61,8 +275,13 @@ function BettaModelBuilder.CreateFishModel(bettaData, scale: number?, anchored: 
 	local age = (bettaData and bettaData.Care and tonumber(bettaData.Care.Age)) or 1
 	local ageMult = 1 + math.clamp((age - 1) * 0.02, 0, 0.18)
 	s = s * ageMult
-	if speciesKey == "Giant" then
+	if speciesKey == "Giant" or speciesKey == "GiantPlakat" then
 		s = s * 1.18
+	end
+
+	local riggedModel = TryBuildRiggedBettaModel(bettaData, s, isAnchored)
+	if riggedModel then
+		return riggedModel
 	end
 
 	local baseColor = ColorFromTable(bettaData and bettaData.Color, Color3.fromRGB(235, 58, 78))

@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
 local BettaConfig = require(SharedFolder:WaitForChild("BettaConfig"))
+local BettaGenes = require(SharedFolder:WaitForChild("BettaGenes"))
 
 local BettaStore = nil
 do
@@ -23,6 +24,8 @@ end
 local DataManager = {}
 local SessionData = {}
 local CanSaveToStore = {}
+local LoadingProfiles = {}
+local SavingProfiles = {}
 
 local function GetUpdateRemote()
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -80,7 +83,16 @@ function DataManager.GetBettaLocation(profile, bettaId: string): string
 	return "Tank"
 end
 
-function DataManager.CreateNewBetta(speciesKey: string, customName: string?, customColor: { R: number, G: number, B: number }?, startLevel: number?, customRarity: string?, customPassive: string?)
+function DataManager.CreateNewBetta(
+	speciesKey: string,
+	customName: string?,
+	customColor: { R: number, G: number, B: number }?,
+	startLevel: number?,
+	customRarity: string?,
+	customPassive: string?,
+	customDNA: any?,
+	customPreset: string?
+)
 	local resolvedKey = BettaConfig.Species[speciesKey] and speciesKey or "Plakat"
 	local spec = BettaConfig.Species[resolvedKey]
 	local rarityKey = (customRarity and BettaConfig.Rarities[customRarity]) and customRarity or (spec.DefaultRarity or "Common")
@@ -88,6 +100,17 @@ function DataManager.CreateNewBetta(speciesKey: string, customName: string?, cus
 	local mult = (rarityInfo and rarityInfo.StatMult) or 1.0
 	local lvl = math.max(1, math.floor(startLevel or 1))
 	local passiveKey = (customPassive and BettaConfig.Passives and BettaConfig.Passives[customPassive]) and customPassive or (spec.DefaultPassive or "IronScales")
+
+	local dna = customDNA and BettaGenes.Deserialize(customDNA) or nil
+	if not dna then
+		local breed = spec.ModelBreed or BettaGenes.MapGameSpeciesToBreed(resolvedKey)
+		local preset = (customPreset and BettaGenes.Presets[customPreset])
+			and customPreset
+			or spec.DefaultPreset
+			or BettaGenes.DefaultPresetForSpecies(resolvedKey)
+		dna = BettaGenes.Founder(breed, preset)
+	end
+	local expressed = BettaGenes.Express(dna)
 
 	local stats = {
 		HP = math.round(spec.BaseStats.HP * mult),
@@ -121,17 +144,63 @@ function DataManager.CreateNewBetta(speciesKey: string, customName: string?, cus
 			Age = math.clamp(lvl, 1, 10),
 			LastUpdated = os.time(),
 		},
-		Color = customColor or GenerateVibrantColorRGB(),
+		Color = customColor or BettaGenes.Color3ToRGBTable(expressed.Body),
+		DNA = BettaGenes.Serialize(dna),
+		Pattern = expressed.Pattern,
 	}
 end
 
 local function GetDefaultQuests()
-	return {
-		Feed3 = { Progress = 0, Claimed = false },
-		Train2 = { Progress = 0, Claimed = false },
-		Win1 = { Progress = 0, Claimed = false },
-		Breed1 = { Progress = 0, Claimed = false },
-	}
+	local quests = {}
+	for _, qKey in ipairs(BettaConfig.QuestOrder) do
+		quests[qKey] = { Progress = 0, Claimed = false }
+	end
+	return quests
+end
+
+local function GetDefaultDailyQuests()
+	return { Day = 0, Active = {}, BonusClaimed = false, Streak = 0, LastBonusDay = 0 }
+end
+
+local function IsValidDailyQuestSet(active): boolean
+	if typeof(active) ~= "table" or #active ~= BettaConfig.DailyQuest.Count then
+		return false
+	end
+	local usedKeys = {}
+	local usedEvents = {}
+	for index = 1, BettaConfig.DailyQuest.Count do
+		local qKey = active[index]
+		local qCfg = BettaConfig.Quests[qKey]
+		if not qCfg or usedKeys[qKey] or usedEvents[qCfg.Event] then
+			return false
+		end
+		usedKeys[qKey] = true
+		usedEvents[qCfg.Event] = true
+	end
+	return true
+end
+
+-- Rolls the daily quest set over when the (UTC+7) day changes. Returns true when it reset.
+function DataManager.RefreshDailyQuests(profile): boolean
+	if typeof(profile) ~= "table" then
+		return false
+	end
+	if typeof(profile.DailyQuests) ~= "table" then
+		profile.DailyQuests = GetDefaultDailyQuests()
+	end
+	local dq = profile.DailyQuests
+	local today = BettaConfig.GetDayIndex()
+	if dq.Day == today and IsValidDailyQuestSet(dq.Active) and typeof(profile.Quests) == "table" then
+		return false
+	end
+	if (tonumber(dq.LastBonusDay) or 0) < today - 1 then
+		dq.Streak = 0
+	end
+	dq.Day = today
+	dq.BonusClaimed = false
+	dq.Active = BettaConfig.GetDailyQuestSet(today)
+	profile.Quests = GetDefaultQuests()
+	return true
 end
 
 local function GetDefaultProfile()
@@ -169,6 +238,7 @@ local function GetDefaultProfile()
 			Streak = 0,
 		},
 		Quests = GetDefaultQuests(),
+		DailyQuests = GetDefaultDailyQuests(),
 		OwnedTrails = {},
 		EquippedTrail = "",
 		SkillTree = {},
@@ -249,6 +319,15 @@ local function ValidateAndMigrateProfile(profile)
 		betta.Stats = (typeof(betta.Stats) == "table") and betta.Stats or table.clone(spec.BaseStats)
 		betta.Skills = (typeof(betta.Skills) == "table" and #betta.Skills > 0) and betta.Skills or table.clone(spec.DefaultSkills)
 		betta.Color = (typeof(betta.Color) == "table") and betta.Color or GenerateVibrantColorRGB()
+
+		local validDNA = BettaGenes.Deserialize(betta.DNA)
+		if not validDNA then
+			local breed = spec.ModelBreed or BettaGenes.MapGameSpeciesToBreed(specKey)
+			local preset = spec.DefaultPreset or BettaGenes.DefaultPresetForSpecies(specKey)
+			validDNA = BettaGenes.Founder(breed, preset)
+		end
+		betta.DNA = BettaGenes.Serialize(validDNA)
+		betta.Pattern = BettaGenes.Express(validDNA).Pattern
 
 		if typeof(betta.Care) ~= "table" then
 			betta.Care = { Hunger = 90, Mood = 90, Cleanliness = 95, Age = math.clamp(betta.Level, 1, 10), LastUpdated = now }
@@ -335,6 +414,29 @@ local function ValidateAndMigrateProfile(profile)
 		end
 	end
 
+	if typeof(profile.DailyQuests) ~= "table" then
+		profile.DailyQuests = GetDefaultDailyQuests()
+	else
+		local dq = profile.DailyQuests
+		dq.Day = math.max(0, tonumber(dq.Day) or 0)
+		dq.Streak = math.max(0, tonumber(dq.Streak) or 0)
+		dq.LastBonusDay = math.max(0, tonumber(dq.LastBonusDay) or 0)
+		dq.BonusClaimed = (dq.BonusClaimed == true)
+		if typeof(dq.Active) ~= "table" then
+			dq.Active = {}
+			dq.Day = 0
+		else
+			for _, qKey in ipairs(dq.Active) do
+				if not BettaConfig.Quests[qKey] then
+					dq.Active = {}
+					dq.Day = 0
+					break
+				end
+			end
+		end
+	end
+	DataManager.RefreshDailyQuests(profile)
+
 	if typeof(profile.OwnedTrails) ~= "table" then
 		profile.OwnedTrails = {}
 	end
@@ -400,23 +502,50 @@ function DataManager.LoadProfile(player: Player)
 		return SessionData[userId]
 	end
 
-	if BettaStore then
+	-- PlayerAdded and the client's initial RequestSync can arrive while GetAsync yields.
+	-- Serialize the first load so those paths cannot replace a profile loaded in parallel.
+	local inFlight = LoadingProfiles[userId]
+	if inFlight then
+		inFlight.Event:Wait()
+		local loaded = SessionData[userId]
+		if loaded then
+			DataManager.SyncClient(player)
+		end
+		return loaded
+	end
+
+	local completed = Instance.new("BindableEvent")
+	LoadingProfiles[userId] = completed
+
+	local ok, loadedProfile = pcall(function()
+		if not BettaStore then
+			CanSaveToStore[userId] = false
+			return GetDefaultProfile()
+		end
+
 		local key = "Player_" .. tostring(userId)
 		local success, result = pcall(function()
 			return BettaStore:GetAsync(key)
 		end)
 		if success then
 			CanSaveToStore[userId] = true
-			SessionData[userId] = result and ValidateAndMigrateProfile(result) or GetDefaultProfile()
-		else
-			CanSaveToStore[userId] = false
-			SessionData[userId] = GetDefaultProfile()
-			warn("[DataManager] DataStore GetAsync failed for", player.Name, "- using starter test profile:", result)
+			return result and ValidateAndMigrateProfile(result) or GetDefaultProfile()
 		end
-	else
+
 		CanSaveToStore[userId] = false
-		SessionData[userId] = GetDefaultProfile()
+		warn("[DataManager] DataStore GetAsync failed for", player.Name, "- using session-only starter profile:", result)
+		return GetDefaultProfile()
+	end)
+
+	if not ok then
+		CanSaveToStore[userId] = false
+		warn("[DataManager] Profile initialization failed for", player.Name, "- using session-only starter profile:", loadedProfile)
+		loadedProfile = GetDefaultProfile()
 	end
+	SessionData[userId] = loadedProfile
+	LoadingProfiles[userId] = nil
+	completed:Fire()
+	completed:Destroy()
 
 	DataManager.SyncClient(player)
 	return SessionData[userId]
@@ -429,6 +558,19 @@ function DataManager.SaveProfile(player: Player)
 		return false
 	end
 
+	-- Autosave, PlayerRemoving, and BindToClose may request a save at the same time.
+	-- Queue those writes per user so an older snapshot cannot finish after a newer one.
+	while SavingProfiles[userId] do
+		local inFlight = SavingProfiles[userId]
+		inFlight.Event:Wait()
+		profile = SessionData[userId]
+		if not profile then
+			return false
+		end
+	end
+	local completed = Instance.new("BindableEvent")
+	SavingProfiles[userId] = completed
+
 	local now = os.time()
 	for _, betta in pairs(profile.Bettas) do
 		if betta.Care then
@@ -437,6 +579,9 @@ function DataManager.SaveProfile(player: Player)
 	end
 
 	if not BettaStore or not CanSaveToStore[userId] then
+		SavingProfiles[userId] = nil
+		completed:Fire()
+		completed:Destroy()
 		return false
 	end
 
@@ -447,6 +592,9 @@ function DataManager.SaveProfile(player: Player)
 	if not success then
 		warn("[DataManager] DataStore SetAsync failed for", player.Name, err)
 	end
+	SavingProfiles[userId] = nil
+	completed:Fire()
+	completed:Destroy()
 	return success
 end
 
@@ -482,6 +630,7 @@ end
 function DataManager.SyncClient(player: Player)
 	local profile = SessionData[player.UserId]
 	if profile and player.Parent then
+		DataManager.RefreshDailyQuests(profile)
 		SyncLeaderstats(player, profile)
 		GetUpdateRemote():FireClient(player, profile)
 	end

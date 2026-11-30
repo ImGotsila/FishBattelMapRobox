@@ -843,7 +843,7 @@ local function FinishMatch(match, winner, loser, reason: string?)
 				winProfile.Coins += actualWinnerCoins
 				winProfile.Points += winPoints
 				winProfile.Stats.RankPoints += (isBotMatch and 12 or 25)
-				BettaManager.IncrementQuest(winProfile, "Win1", 1)
+				BettaManager.TrackQuestEvent(winProfile, "Win", 1)
 
 				local winBetta = winProfile.Bettas[winner.Betta.Id]
 				if winBetta then

@@ -6,7 +6,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SharedFolder = ReplicatedStorage:WaitForChild("Shared")
 local BettaConfig = require(SharedFolder:WaitForChild("BettaConfig"))
+local BettaGenes = require(SharedFolder:WaitForChild("BettaGenes"))
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
+local BettaService = require(script.Parent:WaitForChild("BettaService"))
 
 local BettaManager = {}
 local CleanCooldowns = {}
@@ -35,13 +37,30 @@ local function CountBettas(bettasTable): number
 	return count
 end
 
+-- Counts a gameplay event (Feed, Clean, Train, Win, Breed, Gacha, Wheel, BuyItem) toward today's active quests.
+function BettaManager.TrackQuestEvent(profile, eventName: string, amount: number?)
+	if not profile or not profile.Quests then
+		return
+	end
+	DataManager.RefreshDailyQuests(profile)
+	for _, qKey in ipairs(profile.DailyQuests.Active) do
+		local qCfg = BettaConfig.Quests[qKey]
+		local qState = profile.Quests[qKey]
+		if qCfg and qState and qCfg.Event == eventName and not qState.Claimed then
+			qState.Progress = math.min(qCfg.Target, (qState.Progress or 0) + (amount or 1))
+		end
+	end
+end
+
+-- Legacy by-key increment (only affects quests that are active today and not yet claimed).
 function BettaManager.IncrementQuest(profile, questKey: string, amount: number?)
 	if not profile or not profile.Quests then
 		return
 	end
+	DataManager.RefreshDailyQuests(profile)
 	local qCfg = BettaConfig.Quests and BettaConfig.Quests[questKey]
 	local qState = profile.Quests[questKey]
-	if qCfg and qState then
+	if qCfg and qState and not qState.Claimed and table.find(profile.DailyQuests.Active, questKey) then
 		qState.Progress = math.min(qCfg.Target, (qState.Progress or 0) + (amount or 1))
 	end
 end
@@ -122,7 +141,7 @@ function BettaManager.FeedBetta(player: Player, bettaId: string?, foodKey: strin
 	end
 	betta.Care.LastUpdated = os.time()
 
-	BettaManager.IncrementQuest(profile, "Feed3", 1)
+	BettaManager.TrackQuestEvent(profile, "Feed", 1)
 	local feedExp = food.ExpGain
 	local fmLv = BettaConfig.GetSkillLevel(profile.SkillTree, "FeedMaster")
 	local fmCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.FeedMaster
@@ -229,6 +248,10 @@ function BettaManager.BuyItem(player: Player, itemKey: string, quantity: number?
 		return false, "ไม่พบข้อมูลผู้เล่น"
 	end
 
+	if quantity ~= nil and (typeof(quantity) ~= "number" or quantity ~= quantity or quantity == math.huge or quantity == -math.huge) then
+		return false, "Invalid quantity"
+	end
+
 	local catalogItem = BettaConfig.Foods[itemKey] or BettaConfig.Items[itemKey]
 	if not catalogItem then
 		return false, "ไม่พบสินค้าที่เลือก"
@@ -243,6 +266,7 @@ function BettaManager.BuyItem(player: Player, itemKey: string, quantity: number?
 	profile.Coins -= totalCost
 	profile.Items = profile.Items or {}
 	profile.Items[itemKey] = (profile.Items[itemKey] or 0) + qty
+	BettaManager.TrackQuestEvent(profile, "BuyItem", 1)
 	DataManager.SyncClient(player)
 
 	return true, string.format("ซื้อ %s x%d สำเร็จ! (มีในกระเป๋า %d ชิ้น)", catalogItem.Name, qty, profile.Items[itemKey])
@@ -366,16 +390,16 @@ local function PickWeightedRarity(): string
 	return "Common"
 end
 
-local function JitterColor(c, maxDelta: number)
-	if not c then
-		return nil
+local function EnsureBettaDNA(betta)
+	local existing = betta and BettaGenes.Deserialize(betta.DNA)
+	if existing then
+		return existing
 	end
-	local d = maxDelta or 14
-	return {
-		R = math.clamp(math.floor((c.R or 200) + math.random(-d, d)), 15, 255),
-		G = math.clamp(math.floor((c.G or 100) + math.random(-d, d)), 15, 255),
-		B = math.clamp(math.floor((c.B or 100) + math.random(-d, d)), 15, 255),
-	}
+	local speciesKey = (betta and betta.Species) or "Plakat"
+	local spec = BettaConfig.Species[speciesKey]
+	local breed = (spec and spec.ModelBreed) or BettaGenes.MapGameSpeciesToBreed(speciesKey)
+	local preset = (spec and spec.DefaultPreset) or BettaGenes.DefaultPresetForSpecies(speciesKey)
+	return BettaGenes.Founder(breed, preset)
 end
 
 function BettaManager.CleanTank(player: Player, bettaId: string?)
@@ -425,6 +449,7 @@ function BettaManager.CleanTank(player: Player, bettaId: string?)
 		end
 	end
 
+	BettaManager.TrackQuestEvent(profile, "Clean", 1)
 	local leveledUp, newLevel = BettaManager.AddExp(betta, BettaConfig.Constants.CleanTankRewardExp or 15, profile)
 	DataManager.SyncClient(player)
 
@@ -441,6 +466,10 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 		return false, "ไม่พบข้อมูลผู้เล่น"
 	end
 
+	local validModes = { Mirror = true, Current = true, Shield = true, NetCatch = true, MemoryPearl = true }
+	if typeof(mode) ~= "string" or not validModes[mode] then
+		return false, "Invalid training mode"
+	end
 	local now = os.time()
 	local nowClk = os.clock()
 	local tier = (scoreTier == "Perfect" or scoreTier == "Great") and scoreTier or "Good"
@@ -482,7 +511,7 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 				profile.Items.Bloodworm = (profile.Items.Bloodworm or 0) + 2
 				bonusTxt = ", ไรแดง +2"
 			end
-			BettaManager.IncrementQuest(profile, "Train2", 1)
+			BettaManager.TrackQuestEvent(profile, "Train", 1)
 			local leveledUp, newLevel = false, 1
 			if betta then
 				leveledUp, newLevel = BettaManager.AddExp(betta, expGain, profile)
@@ -520,7 +549,7 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 				end
 				leveledUp, newLevel = BettaManager.AddExp(betta, expGain, profile)
 			end
-			BettaManager.IncrementQuest(profile, "Train2", 1)
+			BettaManager.TrackQuestEvent(profile, "Train", 1)
 			DataManager.SyncClient(player)
 			local tierThai = (tier == "Perfect") and "ยอดเยี่ยม!" or ((tier == "Great") and "เก่งมาก!" or "สำเร็จ!")
 			local msg = string.format("จับคู่ปลากัดสายพันธุ์ [%s] +%d เหรียญ, +%d แต้ม, +%d EXP (%s)", tierThai, coinGain, pointGain, expGain, statMsg)
@@ -587,7 +616,7 @@ function BettaManager.TrainBetta(player: Player, bettaId: string?, mode: string?
 		end
 	end
 
-	BettaManager.IncrementQuest(profile, "Train2", 1)
+	BettaManager.TrackQuestEvent(profile, "Train", 1)
 	local leveledUp, newLevel = BettaManager.AddExp(betta, expGain, profile)
 	DataManager.SyncClient(player)
 
@@ -639,12 +668,14 @@ function BettaManager.RollGacha(player: Player, currencyType: string?)
 	local rarityInfo = BettaConfig.Rarities[rarityKey]
 	local prefixList = { "มังกร", "ประกาย", "เพชร", "ดารา", "สยาม", "เจ้าสมุทร", "สายฟ้า" }
 	local customName = prefixList[math.random(1, #prefixList)] .. " " .. (spec and spec.Name or speciesKey)
-	local newBetta = DataManager.CreateNewBetta(speciesKey, customName, nil, 1, rarityKey)
+	local randomPreset = BettaGenes.PresetOrder[math.random(1, #BettaGenes.PresetOrder)]
+	local newBetta = DataManager.CreateNewBetta(speciesKey, customName, nil, 1, rarityKey, nil, nil, randomPreset)
 
 	profile.Bettas[newBetta.Id] = newBetta
 	profile.EquippedBettaId = newBetta.Id
 	profile.DiscoveredSpecies = profile.DiscoveredSpecies or {}
 	profile.DiscoveredSpecies[speciesKey] = true
+	BettaManager.TrackQuestEvent(profile, "Gacha", 1)
 	DataManager.SyncClient(player)
 
 	local msg = string.format("สุ่มได้ [%s] %s!", rarityInfo and rarityInfo.ThaiName or rarityKey, newBetta.Name)
@@ -729,26 +760,25 @@ function BettaManager.CollectBreeding(player: Player)
 		return false, "คลังปลาเต็มแล้ว กรุณาขายปลาบางตัวหรืออัปเกรดฟาร์มก่อนรับลูกปลา"
 	end
 
-	-- 40% Parent 1 Color / 40% Parent 2 Color / 20% Rare Mutation
-	local colorRoll = math.random()
-	local childColor = nil
-	if colorRoll < 0.40 then
-		childColor = JitterColor(p1.Color, 14)
-	elseif colorRoll < 0.80 then
-		childColor = JitterColor(p2.Color, 14)
-	else
-		local c = Color3.fromHSV(math.random(), 0.88, 0.96)
-		childColor = { R = math.round(c.R * 255), G = math.round(c.G * 255), B = math.round(c.B * 255) }
-	end
+	-- Server-authoritative two-allele genetic inheritance (Morph, Body, Fin, Accent, Pattern)
+	local parent1DNA = EnsureBettaDNA(p1)
+	local parent2DNA = EnsureBettaDNA(p2)
+	local childDNA = BettaService.BreedDNA(parent1DNA, parent2DNA)
+	local childExpressed = BettaGenes.Express(childDNA)
+	local childColor = BettaGenes.Color3ToRGBTable(childExpressed.Body)
 
 	local gbLv = BettaConfig.GetSkillLevel(profile.SkillTree, "GrandBreeder")
 	local gbCfg = BettaConfig.SkillTree and BettaConfig.SkillTree.GrandBreeder
 	local hasGrandBreeder = (gbLv > 0)
 
-	local childSpecies = (math.random() < 0.5) and p1.Species or p2.Species
+	local childSpecies = BettaGenes.MapBreedToGameSpecies(childExpressed.Breed)
+	if not BettaConfig.Species[childSpecies] then
+		childSpecies = (math.random() < 0.5) and p1.Species or p2.Species
+	end
 	if p1.Species ~= p2.Species and math.random() < (0.15 + gbLv * 0.08) then
-		local rarePool = { "DoubleTail", "KoiGalaxy", "DragonScale" }
+		local rarePool = { "DoubleTail", "DumboEar", "KoiGalaxy", "DragonScale" }
 		childSpecies = rarePool[math.random(1, #rarePool)]
+		childDNA.Morph[1] = BettaGenes.MapGameSpeciesToBreed(childSpecies)
 	end
 
 	local rIndex1 = table.find(BettaConfig.RarityOrder, p1.Rarity or "Common") or 1
@@ -766,7 +796,7 @@ function BettaManager.CollectBreeding(player: Player)
 	local childPassive = (math.random() < 0.5) and (p1.Passive or "IronScales") or (p2.Passive or "IronScales")
 
 	local childName = "ลูกผสม-" .. SafeUtf8Sub(p1.Name, 5) .. "x" .. SafeUtf8Sub(p2.Name, 5)
-	local child = DataManager.CreateNewBetta(childSpecies, childName, childColor, 1, childRarity, childPassive)
+	local child = DataManager.CreateNewBetta(childSpecies, childName, childColor, 1, childRarity, childPassive, childDNA)
 
 	local breedStatMult = 1.0 + ((gbLv > 0 and gbCfg and gbCfg.BonusValues and gbCfg.BonusValues[gbLv]) or 0)
 	local heaterHp = (profile.FarmUpgrades and profile.FarmUpgrades.HasHeater) and 8 or 0
@@ -793,7 +823,7 @@ function BettaManager.CollectBreeding(player: Player)
 	profile.EquippedBettaId = child.Id
 	profile.DiscoveredSpecies = profile.DiscoveredSpecies or {}
 	profile.DiscoveredSpecies[child.Species] = true
-	BettaManager.IncrementQuest(profile, "Breed1", 1)
+	BettaManager.TrackQuestEvent(profile, "Breed", 1)
 	DataManager.SyncClient(player)
 
 	local msg = string.format("ฟักไข่สำเร็จ! ได้ลูกปลา [%s] %s และส่งพ่อ-แม่กลับลงโหลฟาร์มแล้ว", rarityInfo and rarityInfo.Name or childRarity, child.Name)
@@ -910,21 +940,62 @@ function BettaManager.ClaimQuest(player: Player, questKey: string)
 	if not profile or not profile.Quests then
 		return false, "ไม่พบข้อมูลผู้เล่น"
 	end
+	DataManager.RefreshDailyQuests(profile)
 	local qCfg = BettaConfig.Quests and BettaConfig.Quests[questKey]
 	local qState = profile.Quests[questKey]
-	if not qCfg or not qState then
-		return false, "ไม่พบภารกิจที่เลือก"
+	if not qCfg or not qState or not table.find(profile.DailyQuests.Active, questKey) then
+		return false, "ไม่พบภารกิจที่เลือก (ภารกิจนี้ไม่ได้อยู่ในรายการของวันนี้)"
+	end
+	if qState.Claimed then
+		return false, "รับรางวัลภารกิจนี้ไปแล้ว พรุ่งนี้มีภารกิจใหม่!"
 	end
 	if (qState.Progress or 0) < qCfg.Target then
 		return false, string.format("ภารกิจยังไม่ครบ (%d/%d)", qState.Progress or 0, qCfg.Target)
 	end
 
-	qState.Progress = 0
-	qState.Claimed = false
+	qState.Claimed = true
 	profile.Coins += qCfg.RewardCoins
 	profile.Points += qCfg.RewardPoints
 	DataManager.SyncClient(player)
 	return true, string.format("รับรางวัลภารกิจ '%s' สำเร็จ! (+%d เหรียญ, +%d แต้ม)", qCfg.Title, qCfg.RewardCoins, qCfg.RewardPoints)
+end
+
+function BettaManager.ClaimDailyQuestBonus(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if not profile or not profile.Quests then
+		return false, "ไม่พบข้อมูลผู้เล่น"
+	end
+	DataManager.RefreshDailyQuests(profile)
+	local dq = profile.DailyQuests
+	if #dq.Active ~= BettaConfig.DailyQuest.Count then
+		return false, "ไม่สามารถตรวจสอบรายการภารกิจวันนี้ได้ กรุณาลองใหม่อีกครั้ง"
+	end
+	if dq.BonusClaimed then
+		return false, "รับโบนัสภารกิจประจำวันไปแล้ว กลับมาใหม่พรุ่งนี้!"
+	end
+	local claimed = 0
+	for _, qKey in ipairs(dq.Active) do
+		local qState = profile.Quests[qKey]
+		if qState and qState.Claimed then
+			claimed += 1
+		end
+	end
+	if claimed ~= BettaConfig.DailyQuest.Count then
+		return false, string.format("ต้องรับรางวัลภารกิจให้ครบก่อน (%d/%d)", claimed, #dq.Active)
+	end
+
+	local cfg = BettaConfig.DailyQuest
+	local newStreak = (dq.Streak or 0) + 1
+	local streakDays = math.min(newStreak, cfg.MaxStreakBonusDays)
+	local coins = cfg.BonusCoins + (streakDays - 1) * cfg.StreakBonusCoins
+	local points = cfg.BonusPoints
+	dq.BonusClaimed = true
+	dq.Streak = newStreak
+	dq.LastBonusDay = BettaConfig.GetDayIndex()
+	profile.Coins += coins
+	profile.Points += points
+	DataManager.SyncClient(player)
+	return true, string.format("รับโบนัสภารกิจประจำวัน! ทำครบต่อเนื่อง %d วัน (+%d เหรียญ, +%d แต้ม)", newStreak, coins, points)
 end
 
 function BettaManager.SellBetta(player: Player, bettaId: string)
@@ -1146,6 +1217,7 @@ function BettaManager.SpinLuckyWheel(player: Player)
 		end
 	end
 
+	BettaManager.TrackQuestEvent(profile, "Wheel", 1)
 	DataManager.SyncClient(player)
 	local prefix = wasFree and "[หมุนฟรี] " or string.format("(-%d เหรียญ) ", cost)
 	local msg = prefix .. "วงล้อนำโชคออก: " .. prize.Label .. "!"

@@ -1,0 +1,101 @@
+-- CombatManager.lua – server‑side combat handling
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DataStoreService = game:GetService("DataStoreService")
+local Players = game:GetService("Players")
+
+local RemoteUtils = require(script.Parent.Parent.Shared.RemoteUtils)
+local Validation = require(script.Parent.Parent.Shared.Validation)
+local BettaData = require(script.Parent.Parent.Shared.BettaData)
+local Settings = require(script.Parent.Parent.Shared.Settings)
+
+-- DataStore for player data (simplified example)
+local PlayerDataStore = DataStoreService:GetDataStore("BettaPlayerData")
+
+-- Helper: load or create player data
+local function getPlayerData(userId)
+    local success, data = pcall(function()
+        return PlayerDataStore:GetAsync(tostring(userId))
+    end)
+    if success and data then
+        return data
+    else
+        -- Initialize default data structure
+        return {
+            bettas = {},
+            inventory = {},
+            stats = {xp = 0, level = 1},
+        }
+    end
+end
+
+-- Helper: save player data
+local function savePlayerData(userId, data)
+    pcall(function()
+        PlayerDataStore:SetAsync(tostring(userId), data)
+    end)
+end
+
+-- Combat resolution (deterministic for fairness)
+local function resolveCombat(attackerId, defenderId, skillName)
+    -- Simple RNG seeded by tick() – replace with a secure RNG if needed
+    local rand = Random.new(tick())
+    local attackerRoll = rand:NextNumber(0, 1)
+    local defenderRoll = rand:NextNumber(0, 1)
+    local winnerId = attackerRoll >= defenderRoll and attackerId or defenderId
+    return winnerId, attackerRoll, defenderRoll
+end
+
+-- Remote event handler
+local function onCombatEvent(player, attackerId, defenderId, skillName)
+    -- Validate player
+    local ok, err = Validation.validatePlayer(player)
+    if not ok then
+        RemoteUtils.fireToPlayer(player, Settings.REMOTES.Notify, "Invalid player: "..tostring(err))
+        return
+    end
+
+    -- Validate parameters
+    local okParams, errParams = Validation.validateCombatRequest(attackerId, defenderId, skillName)
+    if not okParams then
+        RemoteUtils.fireToPlayer(player, Settings.REMOTES.Notify, "Combat request error: "..tostring(errParams))
+        return
+    end
+
+    local winnerId, aRoll, dRoll = resolveCombat(attackerId, defenderId, skillName)
+
+    -- Update player data (example: award XP to winner)
+    local winnerData = getPlayerData(winnerId)
+    winnerData.stats.xp = winnerData.stats.xp + Settings.XP_PER_LEVEL
+    if winnerData.stats.xp >= Settings.XP_PER_LEVEL * winnerData.stats.level then
+        winnerData.stats.level = winnerData.stats.level + 1
+        winnerData.stats.xp = 0
+    end
+    savePlayerData(winnerId, winnerData)
+
+    -- Notify both participants (assuming we can map IDs to Player objects)
+    local function findPlayerById(id)
+        for _, pl in ipairs(Players:GetPlayers()) do
+            if pl.UserId == id then return pl end
+        end
+        return nil
+    end
+    local attackerPl = findPlayerById(attackerId)
+    local defenderPl = findPlayerById(defenderId)
+    local msg = string.format("Combat finished. %s won (%.2f vs %.2f).", winnerId == attackerId and "Attacker" or "Defender", aRoll, dRoll)
+    if attackerPl then RemoteUtils.fireToPlayer(attackerPl, Settings.REMOTES.Notify, msg) end
+    if defenderPl then RemoteUtils.fireToPlayer(defenderPl, Settings.REMOTES.Notify, msg) end
+
+    -- Emit leaderboard update
+    RemoteUtils.fireAll(Settings.REMOTES.UpdateLeaderboard, winnerId, winnerData.stats.level, winnerData.stats.xp)
+end
+
+-- Connect RemoteEvent
+local combatRemote = RemoteUtils.getRemote(Settings.REMOTES.CombatEvent)
+combatRemote.OnServerEvent:Connect(onCombatEvent)
+
+return {
+    resolveCombat = resolveCombat,
+    getPlayerData = getPlayerData,
+    savePlayerData = savePlayerData,
+}

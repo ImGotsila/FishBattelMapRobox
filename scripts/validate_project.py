@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Static validator for BettaGame_MVP Luau sources, Rojo config, and .rbxlx place file."""
 
 import csv
@@ -30,9 +30,12 @@ ROJO_JSON = ROOT / "default.project.json"
 
 EXPECTED_SCRIPTS = {
     "BettaConfig": SRC / "ReplicatedStorage/Shared/BettaConfig.luau",
+    "BettaGenes": SRC / "ReplicatedStorage/Shared/BettaGenes.luau",
     "BettaModelBuilder": SRC / "ReplicatedStorage/Shared/BettaModelBuilder.luau",
     "UIAssetPixels": SRC / "ReplicatedStorage/Shared/UIAssetPixels.luau",
     "UIAssetMap": SRC / "ReplicatedStorage/Shared/UIAssetMap.luau",
+    "BettaService": SRC / "ServerScriptService/BettaService.luau",
+    "BettaAssetSetup": SRC / "ServerScriptService/BettaAssetSetup.luau",
     "DataManager": SRC / "ServerScriptService/DataManager.luau",
     "BettaManager": SRC / "ServerScriptService/BettaManager.luau",
     "WorldBuilder": SRC / "ServerScriptService/WorldBuilder.luau",
@@ -42,8 +45,10 @@ EXPECTED_SCRIPTS = {
     "TestClientManager": SRC / "ServerScriptService/TestClientManager.luau",
     "CombatManager": SRC / "ServerScriptService/CombatManager.luau",
     "MainServer": SRC / "ServerScriptService/MainServer.luau",
+    "BettaShowcase": SRC / "ServerScriptService/BettaShowcase.server.luau",
     "BettaUI": SRC / "StarterPlayer/StarterPlayerScripts/BettaUI.luau",
     "ClientController": SRC / "StarterPlayer/StarterPlayerScripts/ClientController.luau",
+    "BettaFinMotion": SRC / "StarterPlayer/StarterPlayerScripts/BettaFinMotion.client.luau",
 }
 
 EXPECTED_REMOTES = {
@@ -84,6 +89,7 @@ EXPECTED_REMOTES = {
     "ClaimIndexReward",
     "RedeemCode",
     "SaveSettings",
+    "ClaimDailyQuestBonus",
 }
 
 

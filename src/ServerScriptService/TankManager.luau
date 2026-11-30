@@ -737,10 +737,28 @@ local function BuildPrivateFarmPavilion(parent: Instance, index: number, center:
 end
 
 local function GetColorSignature(betta): string
-	if not betta or not betta.Color then
+	if not betta then
 		return ""
 	end
-	return string.format("%d_%d_%d", betta.Color.R or 0, betta.Color.G or 0, betta.Color.B or 0)
+	local c = betta.Color or {}
+	local dna = betta.DNA
+	local dnaSig = ""
+	if typeof(dna) == "table" and typeof(dna.Morph) == "table" and typeof(dna.Body) == "table" and typeof(dna.Fin) == "table" and typeof(dna.Accent) == "table" and typeof(dna.Pattern) == "table" then
+		dnaSig = string.format(
+			"|%s,%s|%s,%s|%s,%s|%s,%s|%s,%s",
+			tostring(dna.Morph[1]),
+			tostring(dna.Morph[2]),
+			tostring(dna.Body[1]),
+			tostring(dna.Body[2]),
+			tostring(dna.Fin[1]),
+			tostring(dna.Fin[2]),
+			tostring(dna.Accent[1]),
+			tostring(dna.Accent[2]),
+			tostring(dna.Pattern[1]),
+			tostring(dna.Pattern[2])
+		)
+	end
+	return string.format("%d_%d_%d_%s%s", c.R or 0, c.G or 0, c.B or 0, tostring(betta.Pattern or ""), dnaSig)
 end
 
 local function SetTankVisualEmpty(

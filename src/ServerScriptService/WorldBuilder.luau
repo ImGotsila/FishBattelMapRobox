@@ -31,6 +31,43 @@ local VehicleHeartbeatConn = nil
 local FireworkSkyToken = 0
 local InventoryLoadStarted = false
 
+-- ===== Baked World support =====
+-- WorldDecor สามารถ "Bake" ลง Workspace ตอน Edit (ไม่ต้องกด Play) แล้วแก้ไขใน Studio ได้อิสระ
+-- ตอนรันเกม ถ้า WorldDecor มี Attribute Baked = true จะ "ไม่ล้าง/ไม่สร้างใหม่" แต่แค่ผูกปุ่ม (ProximityPrompt) กลับให้
+local RunService = game:GetService("RunService")
+local PendingPrompts = {} -- [ProximityPrompt] = handler (ใช้ผูกกลับกับของที่ Bake ไว้)
+
+local function ConnectPrompt(prompt: ProximityPrompt, fn)
+	if not fn then
+		return
+	end
+	PendingPrompts[prompt] = fn
+	prompt.Triggered:Connect(fn)
+end
+
+-- คีย์คงที่จากลำดับชื่อใน Hierarchy (ไม่ขึ้นกับตำแหน่ง จึงย้ายชิ้นส่วนใน Studio ได้)
+local function KeyOf(inst: Instance, root: Instance): string
+	local parts = {}
+	local cur: Instance? = inst
+	while cur and cur ~= root do
+		local parent = cur.Parent
+		local idx = 1
+		if parent then
+			for _, sib in ipairs(parent:GetChildren()) do
+				if sib == cur then
+					break
+				end
+				if sib.Name == cur.Name then
+					idx += 1
+				end
+			end
+		end
+		table.insert(parts, 1, cur.Name .. "~" .. idx)
+		cur = parent
+	end
+	return table.concat(parts, "/")
+end
+
 local INVENTORY_ASSET_IDS = {
 	Cars = {
 		{ Id = 15500402955, Name = "2023 Sports Car // Rosh" },
@@ -140,6 +177,18 @@ local function IsClearForDecor(pos: Vector3, minDistFromRoad: number, minDistFro
 		end
 	end
 	return true
+end
+
+-- True when pos lies on (or within `margin` studs of) any road surface. Roads are built first, so this is reliable for decor.
+local function IsOnRoad(pos: Vector3, margin: number): boolean
+	for _, rPt in ipairs(RoadSamplePoints) do
+		local dx, dz = pos.X - rPt.Pos.X, pos.Z - rPt.Pos.Z
+		local reach = rPt.HalfWidth + margin
+		if dx * dx + dz * dz < reach * reach then
+			return true
+		end
+	end
+	return false
 end
 
 local function ClassifyCustomBucket(inst: Instance, folderHint: string?): string?
@@ -342,9 +391,9 @@ end
 
 local function StripUnsafeScriptsAndMovers(root: Instance, keepScripts: boolean?, staticModel: boolean?)
 	for _, desc in ipairs(root:GetDescendants()) do
-		if not keepScripts and (desc:IsA("Script") or desc:IsA("LocalScript")) then
-			desc:Destroy()
-		elseif staticModel and (desc:IsA("BodyMover") or desc:IsA("Constraint") or desc:IsA("JointInstance")) then
+		if (not keepScripts and (desc:IsA("Script") or desc:IsA("LocalScript")))
+			or (staticModel and (desc:IsA("BodyMover") or desc:IsA("Constraint") or desc:IsA("JointInstance")))
+		then
 			desc:Destroy()
 		end
 	end
@@ -652,6 +701,9 @@ local function BuildVillageLantern(parent: Instance, pos: Vector3, faceTarget: V
 end
 
 local function BuildRockFormation(parent: Instance, pos: Vector3, seed: number?, scale: number?)
+	if IsOnRoad(pos, 1.5) then
+		return nil
+	end
 	local sd = seed or 1
 	local s = scale or 1.0
 	if #CustomAssets.Rocks > 0 then
@@ -908,6 +960,9 @@ local function BuildFlowerBush(parent: Instance, pos: Vector3, flowerColor: Colo
 end
 
 local function BuildSakuraTree(parent: Instance, pos: Vector3, seed: number?)
+	if IsOnRoad(pos, 3.5) then
+		return nil -- never grow trees on the road
+	end
 	local sd = seed or 1
 	if #CustomAssets.SakuraTrees > 0 then
 		local tpl = CustomAssets.SakuraTrees[((sd - 1) % #CustomAssets.SakuraTrees) + 1]
@@ -995,6 +1050,9 @@ local function BuildSakuraTree(parent: Instance, pos: Vector3, seed: number?)
 end
 
 local function BuildGreenTree(parent: Instance, pos: Vector3, seed: number?)
+	if IsOnRoad(pos, 3.5) then
+		return nil -- never grow trees on the road
+	end
 	local sd = seed or 1
 	if #CustomAssets.GreenTrees > 0 then
 		local tpl = CustomAssets.GreenTrees[((sd - 1) % #CustomAssets.GreenTrees) + 1]
@@ -1082,6 +1140,9 @@ local function BuildGreenTree(parent: Instance, pos: Vector3, seed: number?)
 end
 
 local function BuildDeadTree(parent: Instance, pos: Vector3, seed: number?)
+	if IsOnRoad(pos, 3.5) then
+		return nil -- never grow trees on the road
+	end
 	local sd = seed or 1
 	if #CustomAssets.DeadTrees > 0 then
 		local tpl = CustomAssets.DeadTrees[((sd - 1) % #CustomAssets.DeadTrees) + 1]
@@ -1685,7 +1746,7 @@ local function BuildThaiHouse(parent: Instance, origin: CFrame, name: string, ro
 		prompt.HoldDuration = 0
 		prompt.MaxActivationDistance = 16
 		prompt.Parent = deck
-		prompt.Triggered:Connect(interactiveCallback)
+		ConnectPrompt(prompt, interactiveCallback)
 	end
 
 	house.PrimaryPart = deck
@@ -1838,7 +1899,7 @@ local function BuildMarketBuilding(parent: Instance, origin: CFrame, name: strin
 		prompt.HoldDuration = 0
 		prompt.MaxActivationDistance = 16
 		prompt.Parent = counter
-		prompt.Triggered:Connect(onTrigger)
+		ConnectPrompt(prompt, onTrigger)
 	end
 
 	bldg.PrimaryPart = floor
@@ -2057,7 +2118,7 @@ local function BuildLuckyWheelBooth(parent: Instance, origin: CFrame, onSpinProm
 		prompt.HoldDuration = 0
 		prompt.MaxActivationDistance = 15
 		prompt.Parent = counter
-		prompt.Triggered:Connect(onSpinPrompt)
+		ConnectPrompt(prompt, onSpinPrompt)
 	end
 
 	booth.PrimaryPart = deck
@@ -2536,7 +2597,7 @@ local function BuildLotusPond(parent: Instance, center: Vector3, index: number, 
 		prompt.HoldDuration = 0
 		prompt.MaxActivationDistance = 15
 		prompt.Parent = dockPlank
-		prompt.Triggered:Connect(onCatchPrompt)
+		ConnectPrompt(prompt, onCatchPrompt)
 	end
 
 	pond.Parent = parent
@@ -2589,63 +2650,283 @@ local function BuildVillageForestAndPerimeter(parent: Instance)
 		end
 	end
 
-	-- Deterministic dense scatter filling all open green pockets across the 440x390 village!
-	local rng = Random.new(20261129)
-	local placedTrees = {}
-	for _, s in ipairs(curatedTrees) do
-		table.insert(placedTrees, Vector3.new(s.Pos.X, 0, s.Pos.Z))
-	end
+	-- LOCKED_LAYOUT_BEGIN (generated by scripts/gen_locked_layout.py; positions are FIXED, no RNG)
+	local LockedTrees = {
+		{ -198, 65, "Green" },
+		{ -143, 174, "Green" },
+		{ -44, 82, "Sakura" },
+		{ 137, -115, "Green" },
+		{ -197, -7, "Green" },
+		{ 59, -28, "Sakura" },
+		{ -206, 24, "Green" },
+		{ 118, 161, "Green" },
+		{ 45, -186, "Dead" },
+		{ 204, -188, "Green" },
+		{ 97, -10, "Green" },
+		{ -28, 37, "Sakura" },
+		{ -192, 169, "Green" },
+		{ 99, 87, "Green" },
+		{ -95, -64, "Sakura" },
+		{ -152, -181, "Green" },
+		{ -121, -104, "Green" },
+		{ 142, 89, "Sakura" },
+		{ -122, -185, "Green" },
+		{ -115, 51, "Green" },
+		{ 64, 42, "Sakura" },
+		{ -31, -74, "Green" },
+		{ 77, -38, "Green" },
+		{ 128, 55, "Sakura" },
+		{ 177, 81, "Green" },
+		{ -66, 182, "Green" },
+		{ -15, -85, "Sakura" },
+		{ -39, -186, "Green" },
+		{ -91, -21, "Green" },
+		{ 204, 83, "Sakura" },
+		{ 31, -21, "Green" },
+		{ 168, -106, "Green" },
+		{ 139, -185, "Sakura" },
+		{ -113, -37, "Green" },
+		{ 192, -117, "Green" },
+		{ 176, 174, "Sakura" },
+		{ -69, -65, "Green" },
+		{ 87, -178, "Green" },
+		{ 39, 170, "Sakura" },
+		{ -127, 154, "Green" },
+		{ -110, -11, "Green" },
+		{ -181, 145, "Sakura" },
+		{ -107, 171, "Green" },
+		{ -62, -20, "Green" },
+		{ -171, 164, "Sakura" },
+		{ 109, 57, "Green" },
+		{ 57, -4, "Green" },
+		{ 83, 137, "Sakura" },
+		{ 123, 138, "Green" },
+		{ -196, -149, "Green" },
+		{ -29, -17, "Sakura" },
+		{ 98, -53, "Green" },
+		{ 199, 161, "Green" },
+		{ -97, -169, "Sakura" },
+		{ 37, -42, "Green" },
+		{ 158, 184, "Green" },
+		{ 63, 185, "Sakura" },
+		{ -44, -100, "Green" },
+		{ -182, -51, "Green" },
+		{ 91, 11, "Sakura" },
+		{ -160, 185, "Green" },
+		{ 134, -89, "Green" },
+		{ 89, -69, "Sakura" },
+		{ 196, 40, "Green" },
+		{ -138, -124, "Green" },
+		{ 174, -159, "Sakura" },
+		{ -175, -104, "Green" },
+		{ 202, -141, "Green" },
+		{ -109, 135, "Sakura" },
+		{ -184, 81, "Green" },
+		{ -203, -78, "Green" },
+		{ 17, -51, "Sakura" },
+	}
+	local LockedRocks = {
+		{ 120, -12, 0.9 },
+		{ -162, -36, 0.9 },
+		{ 200, -86, 1.35 },
+		{ 14, 77, 1.1 },
+		{ -89, 166, 1.35 },
+		{ -102, 17, 1.35 },
+		{ -170, 34, 0.9 },
+		{ -58, -172, 1.2 },
+		{ 193, -106, 0.9 },
+		{ -137, -114, 0.9 },
+		{ -139, -76, 0.9 },
+		{ 164, 7, 1.2 },
+		{ 87, 185, 1.35 },
+		{ 134, -127, 1.35 },
+		{ -189, 182, 1.1 },
+		{ 179, -134, 1.0 },
+		{ -207, -23, 1.0 },
+		{ -35, -42, 1.2 },
+		{ 14, 92, 1.2 },
+		{ -88, -37, 1.0 },
+		{ -145, 133, 1.1 },
+		{ -68, -154, 1.1 },
+		{ -207, -161, 1.0 },
+		{ 29, 92, 1.1 },
+		{ 135, -171, 1.1 },
+		{ 128, 181, 0.9 },
+		{ -116, 152, 1.35 },
+		{ -174, 61, 1.2 },
+		{ -172, -39, 1.35 },
+		{ -168, -88, 1.35 },
+		{ 181, 48, 1.2 },
+		{ 32, 30, 1.2 },
+		{ 13, -127, 1.1 },
+		{ -192, -122, 1.0 },
+		{ 205, -159, 1.35 },
+		{ -67, -165, 1.1 },
+		{ 58, 18, 1.1 },
+		{ -38, -62, 0.9 },
+		{ -184, -22, 0.9 },
+		{ -90, 0, 1.0 },
+		{ 89, 158, 1.0 },
+		{ 128, -138, 1.1 },
+		{ -98, -33, 1.35 },
+		{ -158, 134, 0.9 },
+		{ 155, 170, 1.2 },
+		{ 9, -45, 0.9 },
+		{ 88, -57, 1.0 },
+		{ 189, -153, 1.35 },
+		{ 192, 186, 1.0 },
+		{ -177, -73, 1.2 },
+		{ 150, 49, 1.2 },
+		{ 163, -133, 1.1 },
+		{ -125, 133, 1.0 },
+		{ 60, 7, 0.9 },
+		{ -173, 151, 1.2 },
+	}
+	local LockedPlants = {
+		{ 71, -64, 1.0 },
+		{ 191, -2, 1.1 },
+		{ 119, 68, 1.2 },
+		{ 121, 47, 1.0 },
+		{ 167, -146, 1.2 },
+		{ 164, -119, 0.95 },
+		{ 180, 165, 1.2 },
+		{ 29, -65, 1.1 },
+		{ -159, -172, 1.0 },
+		{ -136, 58, 1.1 },
+		{ -52, -78, 1.2 },
+		{ 157, 132, 0.95 },
+		{ -98, 161, 0.95 },
+		{ -78, 131, 1.1 },
+		{ -173, -18, 1.1 },
+		{ -66, -87, 1.2 },
+		{ 179, -12, 1.1 },
+		{ -16, 172, 1.1 },
+		{ 32, 2, 1.1 },
+		{ 99, 145, 0.95 },
+		{ -144, -6, 1.2 },
+		{ -72, 139, 1.1 },
+		{ 203, -53, 1.1 },
+		{ 205, 133, 1.1 },
+		{ -86, 35, 1.1 },
+		{ -125, -123, 1.0 },
+		{ 67, -87, 1.0 },
+		{ 79, -78, 0.95 },
+		{ 154, 19, 1.1 },
+		{ 160, -33, 1.0 },
+		{ 55, -63, 1.2 },
+		{ 180, 66, 0.95 },
+		{ -133, 142, 1.2 },
+		{ 141, 52, 1.2 },
+		{ -156, 60, 1.2 },
+		{ 72, -165, 1.2 },
+		{ 186, 174, 1.0 },
+		{ 112, -55, 1.0 },
+		{ 66, -154, 1.0 },
+		{ -73, -82, 1.2 },
+		{ 192, -141, 1.2 },
+		{ -99, 173, 1.0 },
+		{ -11, -133, 1.0 },
+		{ 58, 75, 1.0 },
+		{ 41, 32, 1.0 },
+		{ 75, 19, 1.1 },
+		{ 0, -91, 1.0 },
+		{ 61, -94, 1.0 },
+		{ 116, -23, 0.95 },
+		{ -29, 49, 1.2 },
+		{ 175, -73, 1.0 },
+		{ -156, 171, 1.1 },
+		{ 111, -175, 1.0 },
+		{ -182, -161, 1.1 },
+		{ 146, -27, 1.1 },
+		{ 164, 66, 1.1 },
+		{ 6, -136, 1.1 },
+		{ 113, 8, 1.1 },
+		{ -166, 176, 1.0 },
+		{ 146, -171, 0.95 },
+		{ -88, 154, 0.95 },
+		{ -15, 42, 1.2 },
+		{ -175, -3, 1.2 },
+		{ 89, -22, 1.1 },
+		{ 160, -22, 0.95 },
+		{ 80, 5, 1.1 },
+		{ 158, -175, 0.95 },
+		{ -157, -120, 0.95 },
+		{ 107, 169, 1.0 },
+		{ -53, 19, 1.2 },
+		{ -64, -56, 1.2 },
+		{ -62, 136, 1.1 },
+		{ -52, -96, 1.0 },
+		{ 184, -144, 1.1 },
+		{ 193, -17, 1.1 },
+		{ -37, 29, 1.0 },
+		{ 198, 68, 0.95 },
+		{ -164, -65, 0.95 },
+		{ 102, -163, 1.2 },
+		{ 172, 27, 1.1 },
+		{ 65, 1, 1.1 },
+		{ 145, -158, 1.0 },
+		{ -190, 68, 1.0 },
+		{ 182, -106, 1.0 },
+		{ 105, -18, 0.95 },
+		{ -146, 91, 1.0 },
+		{ -41, 181, 1.1 },
+		{ -47, 3, 1.2 },
+		{ 64, -173, 1.2 },
+		{ -161, -137, 0.95 },
+		{ -49, 53, 1.1 },
+		{ 134, 160, 0.95 },
+		{ 133, -152, 1.2 },
+		{ -124, 170, 1.2 },
+		{ 144, 183, 1.2 },
+		{ -146, 74, 0.95 },
+		{ 91, 0, 0.95 },
+		{ -168, -27, 1.1 },
+		{ 88, -33, 0.95 },
+		{ 113, 90, 1.1 },
+		{ 163, 39, 1.2 },
+		{ 20, -60, 1.1 },
+		{ 164, 142, 1.2 },
+		{ -170, 137, 1.1 },
+		{ 167, -77, 1.1 },
+		{ -166, -130, 1.0 },
+		{ 11, -182, 1.2 },
+		{ -155, 153, 1.1 },
+		{ 42, -31, 1.1 },
+		{ 177, -64, 1.2 },
+		{ -130, 89, 1.0 },
+		{ -199, -163, 0.95 },
+		{ 200, -172, 1.0 },
+		{ 189, 55, 1.1 },
+		{ -181, 19, 0.95 },
+		{ -160, 68, 1.1 },
+		{ -189, 33, 0.95 },
+		{ -164, -114, 0.95 },
+		{ 133, 86, 1.1 },
+		{ 194, 144, 0.95 },
+		{ 14, -30, 0.95 },
+		{ -55, 178, 1.0 },
+		{ 138, 20, 1.1 },
+		{ 35, -77, 1.1 },
+		{ -193, -25, 1.2 },
+		{ -79, -181, 1.2 },
+		{ -48, 30, 1.2 },
+		{ -32, 83, 1.2 },
+		{ -205, 1, 1.0 },
+		{ 186, 37, 1.1 },
+		{ 169, -43, 0.95 },
+		{ -61, 35, 0.95 },
+		{ 70, 141, 1.2 },
+		{ -12, 155, 1.0 },
+		{ -141, -149, 1.1 },
+		{ 32, 164, 0.95 },
+		{ -41, -52, 0.95 },
+		{ 183, -166, 1.1 },
+		{ -108, 8, 1.1 },
+		{ -149, 180, 1.1 },
+	}
+	-- LOCKED_LAYOUT_END
 
-	local function tooCloseToTree(p: Vector3, minDist: number): boolean
-		for _, tPos in ipairs(placedTrees) do
-			if (p - tPos).Magnitude < minDist then
-				return true
-			end
-		end
-		return false
-	end
-
-	-- ~72 additional lush trees (mix of Sakura, ShortTree, ShortSpruce, Tropical)
-	local attempts = 0
-	local extraTrees = 0
-	while extraTrees < 72 and attempts < 520 do
-		attempts += 1
-		local x = rng:NextNumber(-208, 208)
-		local z = rng:NextNumber(-188, 188)
-		local pos = Vector3.new(x, 0, z)
-		if IsClearForDecor(pos, 7.5, 2.5) and not tooCloseToTree(pos, 17) then
-			extraTrees += 1
-			table.insert(placedTrees, pos)
-			if (math.abs(x) > 186 or z < -172) and (extraTrees % 9 == 0) then
-				BuildDeadTree(forestFolder, pos, extraTrees + 500)
-				BuildRockFormation(forestFolder, pos + Vector3.new(2.8, 0, 1.8), extraTrees + 600, 1.2)
-			elseif extraTrees % 3 == 0 then
-				BuildSakuraTree(forestFolder, pos, extraTrees + 100)
-			else
-				BuildGreenTree(forestFolder, pos, extraTrees + 200)
-			end
-		end
-	end
-
-	-- ~55 scenic Rock4/Rock5/MeshPart boulder clusters across hillsides, pond approaches, and open meadows
-	local rockCount = 0
-	attempts = 0
-	while rockCount < 55 and attempts < 400 do
-		attempts += 1
-		local x = rng:NextNumber(-208, 208)
-		local z = rng:NextNumber(-186, 186)
-		local pos = Vector3.new(x, 0, z)
-		if IsClearForDecor(pos, 5.2, 1.8) then
-			rockCount += 1
-			local sc = rng:NextNumber(0.85, 1.45)
-			BuildRockFormation(forestFolder, pos, rockCount + 300, sc)
-			if rockCount % 2 == 0 then
-				BuildFoliagePlant(forestFolder, pos + Vector3.new(2.2 * sc, 0, 1.6 * sc), rockCount + 400, 1.0)
-			end
-		end
-	end
-
-	-- ~140 lush flower bushes, dense bushes, ferns & tall grass clusters so nothing feels bare!
+	-- Trees / rocks / plants use FIXED coordinates (no RNG). Anything that would touch a road or protected zone is skipped.
 	local flowerPalette = {
 		Color3.fromRGB(255, 142, 184),
 		Color3.fromRGB(255, 212, 76),
@@ -2653,23 +2934,41 @@ local function BuildVillageForestAndPerimeter(parent: Instance)
 		Color3.fromRGB(255, 176, 214),
 		Color3.fromRGB(255, 134, 96),
 	}
-	local groundCount = 0
-	attempts = 0
-	while groundCount < 140 and attempts < 700 do
-		attempts += 1
-		local x = rng:NextNumber(-205, 205)
-		local z = rng:NextNumber(-184, 184)
-		local pos = Vector3.new(x, 0, z)
-		if IsClearForDecor(pos, 3.6, 1.2) then
-			groundCount += 1
-			local roll = groundCount % 3
-			local sc = rng:NextNumber(0.9, 1.28)
-			if roll == 1 then
-				BuildFlowerBush(forestFolder, pos, flowerPalette[(groundCount % #flowerPalette) + 1], sc, groundCount + 700)
-			elseif roll == 2 then
-				BuildDenseBush(forestFolder, pos, groundCount + 800, sc)
+
+	for i, t in ipairs(LockedTrees) do
+		local pos = Vector3.new(t[1], 0, t[2])
+		if IsClearForDecor(pos, 7.5, 2.5) then
+			if t[3] == "Dead" then
+				BuildDeadTree(forestFolder, pos, i + 500)
+				BuildRockFormation(forestFolder, pos + Vector3.new(2.8, 0, 1.8), i + 600, 1.2)
+			elseif t[3] == "Sakura" then
+				BuildSakuraTree(forestFolder, pos, i + 100)
 			else
-				BuildFoliagePlant(forestFolder, pos, groundCount + 900, sc)
+				BuildGreenTree(forestFolder, pos, i + 200)
+			end
+		end
+	end
+
+	for i, r in ipairs(LockedRocks) do
+		local pos = Vector3.new(r[1], 0, r[2])
+		if IsClearForDecor(pos, 5.2, 1.8) then
+			BuildRockFormation(forestFolder, pos, i + 300, r[3])
+			if i % 2 == 0 then
+				BuildFoliagePlant(forestFolder, pos + Vector3.new(2.2 * r[3], 0, 1.6 * r[3]), i + 400, 1.0)
+			end
+		end
+	end
+
+	for i, g in ipairs(LockedPlants) do
+		local pos = Vector3.new(g[1], 0, g[2])
+		if IsClearForDecor(pos, 3.6, 1.2) then
+			local roll = i % 3
+			if roll == 1 then
+				BuildFlowerBush(forestFolder, pos, flowerPalette[(i % #flowerPalette) + 1], g[3], i + 700)
+			elseif roll == 2 then
+				BuildDenseBush(forestFolder, pos, i + 800, g[3])
+			else
+				BuildFoliagePlant(forestFolder, pos, i + 900, g[3])
 			end
 		end
 	end
@@ -2911,7 +3210,7 @@ local function BuildFestivalArcadePlaza(parent: Instance, callbacks)
 			p1.HoldDuration = 0
 			p1.MaxActivationDistance = 14
 			p1.Parent = anchorPart
-			p1.Triggered:Connect(function(plr)
+			ConnectPrompt(p1, function(plr)
 				callbacks.OnOpenShop(plr, st.Tab)
 			end)
 
@@ -2930,7 +3229,7 @@ local function BuildFestivalArcadePlaza(parent: Instance, callbacks)
 				p2.HoldDuration = 0
 				p2.MaxActivationDistance = 14
 				p2.Parent = anchorPart
-				p2.Triggered:Connect(function(plr)
+				ConnectPrompt(p2, function(plr)
 					callbacks.OnOpenShop(plr, st.AltTab)
 				end)
 			end
@@ -3079,7 +3378,7 @@ local function BuildVendingMachine(parent: Instance, origin: CFrame, machineInde
 	shopPrompt.HoldDuration = 0
 	shopPrompt.MaxActivationDistance = 12
 	shopPrompt.Parent = body
-	shopPrompt.Triggered:Connect(function(plr)
+	ConnectPrompt(shopPrompt, function(plr)
 		if onOpenShop then
 			onOpenShop(plr)
 		end
@@ -3094,7 +3393,7 @@ local function BuildVendingMachine(parent: Instance, origin: CFrame, machineInde
 	quickPrompt.HoldDuration = 0
 	quickPrompt.MaxActivationDistance = 12
 	quickPrompt.Parent = body
-	quickPrompt.Triggered:Connect(function(plr)
+	ConnectPrompt(quickPrompt, function(plr)
 		if onQuickDispense then
 			local ok = onQuickDispense(plr)
 			if ok then
@@ -3491,7 +3790,7 @@ local function BuildSportCarSpawnerPad(parent: Instance, origin: CFrame, padInde
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = 15
 	prompt.Parent = padBase
-	prompt.Triggered:Connect(function(plr)
+	ConnectPrompt(prompt, function(plr)
 		PlayerCarVariant[plr.UserId] = currentPadVariant
 		local spawnOutCF = origin * CFrame.new(0, 0.6, 11.2)
 		local _, msg = WorldBuilder.SpawnPlayerCruiser(plr, spawnOutCF, currentPadVariant)
@@ -3511,7 +3810,7 @@ local function BuildSportCarSpawnerPad(parent: Instance, origin: CFrame, padInde
 	switchPrompt.HoldDuration = 0
 	switchPrompt.MaxActivationDistance = 15
 	switchPrompt.Parent = padBase
-	switchPrompt.Triggered:Connect(function(plr)
+	ConnectPrompt(switchPrompt, function(plr)
 		local count = math.max(1, GetCarVariantCount())
 		currentPadVariant = (currentPadVariant % count) + 1
 		PlayerCarVariant[plr.UserId] = currentPadVariant
@@ -3901,30 +4200,12 @@ local function Safe(label: string, fn: (...any) -> ...any, ...: any)
 	return ok
 end
 
-function WorldBuilder.Initialize(callbacks)
-	Safe("Atmosphere", ConfigureAtmosphereAndEffects)
-	Safe("ScanCustomModels", ScanCustomModels)
+-- สร้างเนื้อหาโลกทั้งหมดลงใน worldFolder (ใช้ทั้งตอน Bake, ตอนรันแบบสร้างสด และตอนสร้างชั่วคราวเพื่อดึง handler)
+local function BuildWorldContents(worldFolder: Instance, callbacks)
 	ResetSpatialRegistries()
 	Safe("ProtectedZones", RegisterVillageProtectedZones)
-	local counts = {}
-	for k, v in pairs(CustomAssets) do
-		table.insert(counts, k .. "=" .. #v)
-	end
-	print("[WorldBuilder] CustomModels พบ: " .. table.concat(counts, ", "))
-
-	local oldLobby = Workspace:FindFirstChild("LobbyDecor")
-	if oldLobby then
-		oldLobby:Destroy()
-	end
 	table.clear(FireflyEmitters)
-
-	local worldFolder = Workspace:FindFirstChild("WorldDecor")
-	if not worldFolder then
-		worldFolder = Instance.new("Folder")
-		worldFolder.Name = "WorldDecor"
-		worldFolder.Parent = Workspace
-	end
-	worldFolder:ClearAllChildren()
+	table.clear(PendingPrompts)
 
 	Safe("Roads", BuildCurvedRoadNetwork, worldFolder)
 	Safe("Pavilion", BuildThaiFightingPavilion, worldFolder)
@@ -4094,6 +4375,141 @@ function WorldBuilder.Initialize(callbacks)
 	Safe("CarPad1", BuildSportCarSpawnerPad, worldFolder, FaceFrontToward(Vector3.new(26, 0, 68), Vector3.new(12, 0, 62)), 1, Color3.fromRGB(238, 58, 68))
 	Safe("CarPad2", BuildSportCarSpawnerPad, worldFolder, FaceFrontToward(Vector3.new(-16, 0, -102), Vector3.new(-4, 0, -110)), 2, Color3.fromRGB(52, 162, 248))
 
+end
+
+local function LogCustomCounts()
+	local counts = {}
+	for k, v in pairs(CustomAssets) do
+		table.insert(counts, k .. "=" .. #v)
+	end
+	print("[WorldBuilder] CustomModels พบ: " .. table.concat(counts, ", "))
+end
+
+-- ประทับ BakeId ให้ของที่โค้ดต้องใช้ตอนรัน (ปุ่ม, แท่นพลุ, หิ่งห้อย, ป้ายอันดับ)
+local function StampBakeIds(root: Instance)
+	local function stamp(inst: Instance?)
+		if inst and inst:IsDescendantOf(root) then
+			inst:SetAttribute("BakeId", KeyOf(inst, root))
+		end
+	end
+	for prompt in pairs(PendingPrompts) do
+		stamp(prompt)
+	end
+	for _, pad in ipairs(ArenaFireworkPads) do
+		stamp(pad)
+	end
+	for _, em in ipairs(FireflyEmitters) do
+		stamp(em)
+	end
+	for _, entry in ipairs(LeaderboardRowLabels) do
+		stamp(entry.Label)
+	end
+end
+
+-- ผูก handler/ตารางตอนรัน จากโลกชั่วคราว (scratch) ไปยังของที่ Bake ไว้ใน Workspace
+local function RebindToBaked(scratch: Instance, baked: Instance)
+	local index = {}
+	for _, d in ipairs(baked:GetDescendants()) do
+		local id = d:GetAttribute("BakeId")
+		if id then
+			index[id] = d
+		end
+	end
+	local function map(inst: Instance?): Instance?
+		if not inst then
+			return nil
+		end
+		return index[KeyOf(inst, scratch)]
+	end
+
+	local missing = 0
+	for prompt, fn in pairs(PendingPrompts) do
+		local target = map(prompt)
+		if target and target:IsA("ProximityPrompt") then
+			target.Triggered:Connect(fn)
+		else
+			missing += 1
+		end
+	end
+
+	local pads, emitters, labels = {}, {}, {}
+	for _, pad in ipairs(ArenaFireworkPads) do
+		local t = map(pad)
+		if t then
+			table.insert(pads, t)
+		end
+	end
+	for _, em in ipairs(FireflyEmitters) do
+		local t = map(em)
+		if t then
+			table.insert(emitters, t)
+		end
+	end
+	for _, entry in ipairs(LeaderboardRowLabels) do
+		local t = map(entry.Label)
+		if t then
+			table.insert(labels, { Rank = entry.Rank, Label = t })
+		end
+	end
+	table.clear(ArenaFireworkPads)
+	table.clear(FireflyEmitters)
+	table.clear(LeaderboardRowLabels)
+	for _, v in ipairs(pads) do
+		table.insert(ArenaFireworkPads, v)
+	end
+	for _, v in ipairs(emitters) do
+		table.insert(FireflyEmitters, v)
+	end
+	for _, v in ipairs(labels) do
+		table.insert(LeaderboardRowLabels, v)
+	end
+	table.clear(PendingPrompts)
+	if missing > 0 then
+		warn("[WorldBuilder] มีปุ่มโต้ตอบ " .. missing .. " จุดที่หาในโลกที่ Bake ไม่เจอ (อาจถูกลบ/เปลี่ยนชื่อ) — ถ้าต้องการ ให้ Bake ใหม่ด้วย force")
+	end
+end
+
+local function WorldIsBaked(): boolean
+	local live = Workspace:FindFirstChild("WorldDecor")
+	return RunService:IsRunning()
+		and live ~= nil
+		and live:GetAttribute("Baked") == true
+		and ReplicatedStorage:GetAttribute("ForceRuntimeWorld") ~= true
+end
+
+function WorldBuilder.Initialize(callbacks)
+	Safe("Atmosphere", ConfigureAtmosphereAndEffects)
+	Safe("ScanCustomModels", ScanCustomModels)
+	LogCustomCounts()
+
+	local oldLobby = Workspace:FindFirstChild("LobbyDecor")
+	if oldLobby then
+		oldLobby:Destroy()
+	end
+
+	-- โหมด Baked: ใช้โลกที่วางไว้ใน Workspace ตามเดิม ไม่ล้าง ไม่วางใหม่
+	if WorldIsBaked() then
+		local live = Workspace:FindFirstChild("WorldDecor")
+		local scratch = Instance.new("Folder")
+		scratch.Name = "_WorldHandlerScratch"
+		scratch.Parent = ServerStorage
+		BuildWorldContents(scratch, callbacks)
+		RebindToBaked(scratch, live)
+		scratch:Destroy()
+		Safe("VehicleLoops", StartVehicleAndDayNightLoops)
+		print("[WorldBuilder] ใช้โลกที่ Bake ไว้ใน Workspace.WorldDecor (ไม่สร้างใหม่) ชิ้นส่วน: " .. #live:GetDescendants())
+		return
+	end
+
+	local worldFolder = Workspace:FindFirstChild("WorldDecor")
+	if not worldFolder then
+		worldFolder = Instance.new("Folder")
+		worldFolder.Name = "WorldDecor"
+		worldFolder.Parent = Workspace
+	end
+	worldFolder:ClearAllChildren()
+	BuildWorldContents(worldFolder, callbacks)
+
 	Safe("VehicleLoops", StartVehicleAndDayNightLoops)
 	print("[WorldBuilder] สร้างหมู่บ้านเสร็จ ชิ้นส่วนใน WorldDecor: " .. #worldFolder:GetDescendants())
 
@@ -4111,6 +4527,62 @@ function WorldBuilder.Initialize(callbacks)
 			end
 		end)
 	end
+end
+
+-- Bake: สร้างโลกลง Workspace.WorldDecor ตอน Edit (ไม่ต้อง Play) แล้วแก้ไขต่อใน Studio ได้
+-- เรียกจาก Command Bar: ดู scripts/studio/BakeWorld.luau
+-- force = true จะล้างแล้วสร้างใหม่ (ระวัง: งานที่แก้เองใน WorldDecor จะหาย)
+function WorldBuilder.Bake(force: boolean?): (boolean, string)
+	if RunService:IsRunning() then
+		return false, "Bake ต้องเรียกตอนไม่ได้รันเกม (โหมด Edit) เท่านั้น"
+	end
+
+	local folder = Workspace:FindFirstChild("WorldDecor")
+	if folder and not force then
+		if folder:GetAttribute("Baked") == true then
+			return false, "WorldDecor ถูก Bake ไว้แล้ว — ไม่สร้างทับ (แก้ไขใน Workspace ได้เลย) ถ้าต้องการสร้างใหม่จริงๆ ให้ใช้ BakeWorld ตัว force"
+		elseif #folder:GetChildren() > 0 then
+			return false, "WorldDecor มีของอยู่แล้ว (ไม่ได้มาจาก Bake) — ไม่สร้างทับ ใช้ตัว force ถ้าต้องการล้างและสร้างใหม่"
+		end
+	end
+
+	Safe("Atmosphere", ConfigureAtmosphereAndEffects)
+	Safe("ScanCustomModels", ScanCustomModels)
+	local missing = false
+	for _, bucket in pairs(CustomAssets) do
+		if #bucket == 0 then
+			missing = true
+		end
+	end
+	if missing then
+		print("[WorldBuilder/Bake] โหลดโมเดลจากคลังเพิ่ม (ถ้ามีสิทธิ์)...")
+		Safe("LoadInventory", LoadMissingAssetsFromInventory)
+		Safe("ScanCustomModels", ScanCustomModels)
+	end
+	LogCustomCounts()
+
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "WorldDecor"
+		folder.Parent = Workspace
+	end
+	folder:ClearAllChildren()
+	folder:SetAttribute("Baked", nil)
+
+	-- callbacks จำลอง: ให้ builder สร้างปุ่ม ProximityPrompt ครบ (ของจริงจะผูกตอนรัน)
+	local stub = setmetatable({}, {
+		__index = function()
+			return function() end
+		end,
+	})
+	BuildWorldContents(folder, stub)
+	StampBakeIds(folder)
+	table.clear(PendingPrompts)
+	folder:SetAttribute("Baked", true)
+
+	local msg = "Bake เสร็จ: " .. #folder:GetDescendants() .. " ชิ้นส่วนใน Workspace.WorldDecor — แก้ไขได้เลย แล้วกด Save (Ctrl+S)"
+	print("[WorldBuilder] " .. msg)
+	return true, msg
 end
 
 return WorldBuilder

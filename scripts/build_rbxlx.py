@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Builds BettaGame_MVP.rbxlx from the Luau source files in src/ with Future Lighting & Atmosphere."""
 
 import csv
@@ -66,6 +66,7 @@ REMOTES = [
     "ClaimIndexReward",
     "RedeemCode",
     "SaveSettings",
+    "ClaimDailyQuestBonus",
 ]
 
 
@@ -252,8 +253,9 @@ def main() -> None:
     world_folder = item(refs, "Folder", "WorldDecor", [], indent=2)
     npcs_folder = item(refs, "Folder", "VillageNPCs", [], indent=2)
     clients_folder = item(refs, "Folder", "TestClients", [], indent=2)
+    betta_imports_folder = item(refs, "Folder", "BettaImports", [], indent=2)
 
-    workspace_item = item(refs, "Workspace", "Workspace", [], [baseplate, spawn, tanks_folder, arena_folder, world_folder, npcs_folder, clients_folder], indent=1)
+    workspace_item = item(refs, "Workspace", "Workspace", [], [baseplate, spawn, tanks_folder, arena_folder, world_folder, npcs_folder, clients_folder, betta_imports_folder], indent=1)
 
     # Future Lighting + Atmosphere + Post-Processing (Balanced non-overexposed)
     atmo = item(
@@ -335,17 +337,46 @@ def main() -> None:
     shared_dir = SRC / "ReplicatedStorage" / "Shared"
     shared_items = [
         make_script_item(refs, "ModuleScript", "BettaConfig", shared_dir / "BettaConfig.luau", indent=3),
+        make_script_item(refs, "ModuleScript", "BettaGenes", shared_dir / "BettaGenes.luau", indent=3),
         make_script_item(refs, "ModuleScript", "BettaModelBuilder", shared_dir / "BettaModelBuilder.luau", indent=3),
         make_script_item(refs, "ModuleScript", "UIAssetPixels", shared_dir / "UIAssetPixels.luau", indent=3),
         make_script_item(refs, "ModuleScript", "UIAssetMap", shared_dir / "UIAssetMap.luau", indent=3),
     ]
     shared_folder = item(refs, "Folder", "Shared", [], shared_items, indent=2)
+    betta_client_assets_folder = item(
+        refs,
+        "Folder",
+        "BettaClientAssets",
+        [],
+        [
+            item(refs, "Folder", "Templates", [], indent=3),
+            item(refs, "Folder", "Looks", [], indent=3),
+        ],
+        indent=2,
+    )
 
-    rep_storage_item = item(refs, "ReplicatedStorage", "ReplicatedStorage", [], [remotes_folder, ui_assets_folder, custom_models_folder, shared_folder], indent=1)
+    rep_storage_item = item(refs, "ReplicatedStorage", "ReplicatedStorage", [], [remotes_folder, ui_assets_folder, custom_models_folder, betta_client_assets_folder, shared_folder], indent=1)
+
+    # ServerStorage (BettaAssets staging folders for imported 3D models & pattern looks)
+    betta_assets_folder = item(
+        refs,
+        "Folder",
+        "BettaAssets",
+        [],
+        [
+            item(refs, "Folder", "Templates", [], indent=3),
+            item(refs, "Folder", "Looks", [], indent=3),
+            item(refs, "Folder", "ImportSources", [], indent=3),
+        ],
+        indent=2,
+    )
+    server_storage_item = item(refs, "ServerStorage", "ServerStorage", [], [betta_assets_folder], indent=1)
 
     # ServerScriptService
     sss_dir = SRC / "ServerScriptService"
     sss_items = [
+        make_script_item(refs, "ModuleScript", "BettaService", sss_dir / "BettaService.luau", indent=2),
+        make_script_item(refs, "ModuleScript", "BettaAssetSetup", sss_dir / "BettaAssetSetup.luau", indent=2),
         make_script_item(refs, "ModuleScript", "DataManager", sss_dir / "DataManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "BettaManager", sss_dir / "BettaManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "WorldBuilder", sss_dir / "WorldBuilder.luau", indent=2),
@@ -355,6 +386,7 @@ def main() -> None:
         make_script_item(refs, "ModuleScript", "TestClientManager", sss_dir / "TestClientManager.luau", indent=2),
         make_script_item(refs, "ModuleScript", "CombatManager", sss_dir / "CombatManager.luau", indent=2),
         make_script_item(refs, "Script", "MainServer", sss_dir / "MainServer.luau", indent=2),
+        make_script_item(refs, "Script", "BettaShowcase", sss_dir / "BettaShowcase.server.luau", indent=2),
     ]
     sss_item = item(refs, "ServerScriptService", "ServerScriptService", [], sss_items, indent=1)
 
@@ -363,6 +395,7 @@ def main() -> None:
     sps_items = [
         make_script_item(refs, "ModuleScript", "BettaUI", sps_dir / "BettaUI.luau", indent=3),
         make_script_item(refs, "LocalScript", "ClientController", sps_dir / "ClientController.luau", indent=3),
+        make_script_item(refs, "LocalScript", "BettaFinMotion", sps_dir / "BettaFinMotion.client.luau", indent=3),
     ]
     sps_folder = item(refs, "StarterPlayerScripts", "StarterPlayerScripts", [], sps_items, indent=2)
     starter_player_props = [
@@ -381,6 +414,7 @@ def main() -> None:
             workspace_item,
             lighting_item,
             rep_storage_item,
+            server_storage_item,
             sss_item,
             starter_player_item,
             "</roblox>",

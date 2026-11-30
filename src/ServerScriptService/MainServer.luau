@@ -1,8 +1,9 @@
 -- ServerScriptService/MainServer (Script)
--- Entry point: ensures 28 Remotes exist, wires Private Betta Farm, Carry Jar conservation, Timed Breeding Loop, Test Clients, and Stadium combat.
+-- Entry point: ensures all gameplay remotes exist and wires player data, farm, breeding, and stadium combat.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local StarterPlayer = game:GetService("StarterPlayer")
 
 pcall(function()
@@ -48,6 +49,7 @@ local REMOTE_NAMES = {
 	"ClaimIndexReward",
 	"RedeemCode",
 	"SaveSettings",
+	"ClaimDailyQuestBonus",
 }
 
 local ZONE_TELEPORTS = {
@@ -191,6 +193,10 @@ local function HandleScoopOrReturn(player: Player, bettaId: string?)
 end
 
 local function HandleGrantTest(player: Player)
+	if not RunService:IsStudio() then
+		return
+	end
+
 	local ok, msg = BettaManager.GrantTestResources(player)
 	SendNotify(player, msg, not ok)
 	if ok then
@@ -393,6 +399,20 @@ BettaManager.StartBreedingTickLoop(Players, function(player: Player, profile)
 end)
 
 DataManager.StartAutoSaveLoop(Players)
+
+-- Daily quest rollover for players who stay online across the (UTC+7) midnight reset.
+task.spawn(function()
+	while true do
+		task.wait(30)
+		for _, p in ipairs(Players:GetPlayers()) do
+			local prof = DataManager.GetProfile(p)
+			if prof and DataManager.RefreshDailyQuests(prof) then
+				DataManager.SyncClient(p)
+				SendNotify(p, "ภารกิจประจำวันใหม่มาแล้ว! เปิดแท็บภารกิจเพื่อดูรายการของวันนี้", false)
+			end
+		end
+	end
+end)
 
 Remotes.RequestSync.OnServerEvent:Connect(function(player: Player)
 	local profile = DataManager.GetProfile(player)
@@ -634,6 +654,18 @@ Remotes.ClaimQuest.OnServerEvent:Connect(function(player: Player, questKey)
 	end
 	local ok, msg = BettaManager.ClaimQuest(player, questKey)
 	SendNotify(player, msg, not ok)
+end)
+
+Remotes.ClaimDailyQuestBonus.OnServerEvent:Connect(function(player: Player)
+	local ok, msg = BettaManager.ClaimDailyQuestBonus(player)
+	SendNotify(player, msg, not ok)
+	if ok then
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root and root:IsA("BasePart") then
+			WorldBuilder.LaunchCelebrationFireworks(root.Position, 2, false)
+		end
+	end
 end)
 
 Remotes.SellOrTradeBetta.OnServerEvent:Connect(function(player: Player, action, bettaId, targetUserId)

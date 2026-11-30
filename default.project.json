@@ -10,14 +10,36 @@
       "CombatArena": {
         "$className": "Folder"
       },
-      "WorldDecor": {
-        "$className": "Folder"
-      },
+      "WorldDecor": {"$className": "Folder", "$ignoreUnknownInstances": true},
       "VillageNPCs": {
         "$className": "Folder"
       },
       "TestClients": {
         "$className": "Folder"
+      },
+      "BettaImports": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      }
+    },
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "$ignoreUnknownInstances": true,
+      "BettaAssets": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Templates": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "Looks": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "ImportSources": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        }
       }
     },
     "ReplicatedStorage": {
@@ -60,13 +82,27 @@
         "ClaimDailyReward": { "$className": "RemoteEvent" },
         "ClaimIndexReward": { "$className": "RemoteEvent" },
         "RedeemCode": { "$className": "RemoteEvent" },
-        "SaveSettings": { "$className": "RemoteEvent" }
+        "SaveSettings": { "$className": "RemoteEvent" },
+        "ClaimDailyQuestBonus": { "$className": "RemoteEvent" }
       },
       "UIAssets": {
         "$className": "Folder"
       },
       "CustomModels": {
-        "$className": "Folder"
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true
+      },
+      "BettaClientAssets": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Templates": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "Looks": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        }
       },
       "Shared": {
         "$path": "src/ReplicatedStorage/Shared"

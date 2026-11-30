@@ -353,6 +353,9 @@ BettaUI.Init({
 	OnClaimQuest = function(questKey: string)
 		Remotes.ClaimQuest:FireServer(questKey)
 	end,
+	OnClaimDailyQuestBonus = function()
+		Remotes.ClaimDailyQuestBonus:FireServer()
+	end,
 	OnSellBetta = function(bettaId: string)
 		Remotes.SellOrTradeBetta:FireServer("Sell", bettaId, 0)
 	end,
@@ -560,12 +563,10 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if input.KeyCode == Enum.KeyCode.F then
 		Remotes.FeedBetta:FireServer(equippedId, "Pellet")
 	elseif input.KeyCode == Enum.KeyCode.J then
-		if CurrentProfile.ArenaBettaId then
+		if CurrentProfile.ArenaBettaId or not CurrentProfile.CarriedBettaId then
 			Remotes.ScoopBetta:FireServer(equippedId)
-		elseif CurrentProfile.CarriedBettaId then
-			Remotes.ReturnBetta:FireServer()
 		else
-			Remotes.ScoopBetta:FireServer(equippedId)
+			Remotes.ReturnBetta:FireServer()
 		end
 	elseif input.KeyCode == Enum.KeyCode.M then
 		Remotes.RequestDuel:FireServer("PvP", MatchConfig)

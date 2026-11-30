@@ -3,7 +3,7 @@
 
 local BettaConfig = {}
 
-BettaConfig.SpeciesOrder = { "Plakat", "Halfmoon", "Crowntail", "Koi", "Giant", "DoubleTail", "KoiGalaxy", "DragonScale" }
+BettaConfig.SpeciesOrder = { "Plakat", "Halfmoon", "Crowntail", "DumboEar", "Koi", "Giant", "DoubleTail", "KoiGalaxy", "DragonScale" }
 
 BettaConfig.RarityOrder = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic" }
 
@@ -96,6 +96,8 @@ BettaConfig.Species = {
 		DefaultPassive = "IronScales",
 		Description = "สายพันธุ์ดั้งเดิม อึดทน สมดุลดี เหมาะกับมือใหม่",
 		TailStyle = "Short",
+		ModelBreed = "Plakat",
+		DefaultPreset = "Ruby",
 		BaseStats = { HP = 120, ATK = 18, DEF = 12, SPD = 14, CRIT = 0.10 },
 		DefaultSkills = { "Bite", "Flare" },
 	},
@@ -108,6 +110,8 @@ BettaConfig.Species = {
 		DefaultPassive = "SwiftCurrent",
 		Description = "หางพัดสวยงาม พลังฟื้นตัวและความเร็วสูง",
 		TailStyle = "Fan",
+		ModelBreed = "Halfmoon",
+		DefaultPreset = "Sapphire",
 		BaseStats = { HP = 105, ATK = 16, DEF = 11, SPD = 18, CRIT = 0.15 },
 		DefaultSkills = { "TailWhip", "BubbleShield" },
 	},
@@ -120,8 +124,24 @@ BettaConfig.Species = {
 		DefaultPassive = "CrimsonFury",
 		Description = "ครีบหนามแหลมคม โจมตีรุนแรงและคริติคอลสูง",
 		TailStyle = "Crown",
+		ModelBreed = "Crowntail",
+		DefaultPreset = "Jade",
 		BaseStats = { HP = 110, ATK = 20, DEF = 9, SPD = 16, CRIT = 0.20 },
 		DefaultSkills = { "Bite", "TailWhip" },
+	},
+	DumboEar = {
+		Name = "ปลากัดหูช้าง (Dumbo Ear)",
+		Price = 260,
+		IndexReward = 110,
+		SignatureColor = { R = 178, G = 124, B = 236 },
+		DefaultRarity = "Rare",
+		DefaultPassive = "SwiftCurrent",
+		Description = "ครีบอกคู่ใหญ่โบกพริ้วสง่างาม สมดุลความเร็วและพลังป้องกัน",
+		TailStyle = "Fan",
+		ModelBreed = "DumboEar",
+		DefaultPreset = "Orchid",
+		BaseStats = { HP = 118, ATK = 18, DEF = 12, SPD = 19, CRIT = 0.16 },
+		DefaultSkills = { "TailWhip", "BubbleShield" },
 	},
 	Koi = {
 		Name = "ปลากัดลายคาร์พ (Koi)",
@@ -132,6 +152,8 @@ BettaConfig.Species = {
 		DefaultPassive = "LuckyScales",
 		Description = "ลวดลายแฟนซีสามสี คล่องตัวและสมดุลในการโจมตี",
 		TailStyle = "Koi",
+		ModelBreed = "Plakat",
+		DefaultPreset = "Koi",
 		BaseStats = { HP = 115, ATK = 19, DEF = 11, SPD = 17, CRIT = 0.18 },
 		DefaultSkills = { "Bite", "BubbleShield" },
 	},
@@ -144,6 +166,8 @@ BettaConfig.Species = {
 		DefaultPassive = "TitanBlood",
 		Description = "ลำตัวใหญ่ทรงพลัง พลังชีวิตและพลังป้องกันสูง",
 		TailStyle = "Short",
+		ModelBreed = "GiantPlakat",
+		DefaultPreset = "Midnight",
 		BaseStats = { HP = 155, ATK = 21, DEF = 15, SPD = 12, CRIT = 0.12 },
 		DefaultSkills = { "Bite", "Flare" },
 	},
@@ -156,6 +180,8 @@ BettaConfig.Species = {
 		DefaultPassive = "SwiftCurrent",
 		Description = "ครีบหางคู่พริ้วไหวดั่งแพรไหม ฟื้นพลังงานไวและหลบหลีกเก่ง",
 		TailStyle = "Fan",
+		ModelBreed = "DoubleTail",
+		DefaultPreset = "Lotus",
 		BaseStats = { HP = 128, ATK = 20, DEF = 13, SPD = 19, CRIT = 0.18 },
 		DefaultSkills = { "TailWhip", "BubbleShield" },
 	},
@@ -168,6 +194,8 @@ BettaConfig.Species = {
 		DefaultPassive = "CosmicAura",
 		Description = "ลายเกล็ดประกายมุกสุดหายาก พลังโจมตีและสปีดระดับแชมป์",
 		TailStyle = "Galaxy",
+		ModelBreed = "Halfmoon",
+		DefaultPreset = "Midnight",
 		BaseStats = { HP = 130, ATK = 22, DEF = 12, SPD = 17, CRIT = 0.22 },
 		DefaultSkills = { "TailWhip", "Flare" },
 	},
@@ -180,6 +208,8 @@ BettaConfig.Species = {
 		DefaultPassive = "CosmicAura",
 		Description = "สุดยอดสายพันธุ์เกล็ดทองคำหุ้มเกราะ พลังโจมตีและคริติคอลสูงสุดในหมู่บ้าน",
 		TailStyle = "Galaxy",
+		ModelBreed = "Plakat",
+		DefaultPreset = "Solar",
 		BaseStats = { HP = 148, ATK = 24, DEF = 15, SPD = 20, CRIT = 0.24 },
 		DefaultSkills = { "Bite", "TailWhip" },
 	},
@@ -434,34 +464,80 @@ BettaConfig.ArenaThemes = {
 	},
 }
 
-BettaConfig.QuestOrder = { "Feed3", "Train2", "Win1", "Breed1" }
+-- Daily quests: every day (Thailand time, UTC+7) the server picks DailyQuest.Count quests
+-- (1 Hard, 1 Medium, 2 Easy; never two quests with the same Event) from this pool.
+BettaConfig.DailyQuest = {
+	Count = 4,
+	ResetOffsetHours = 7,
+	BonusCoins = 500,
+	BonusPoints = 150,
+	StreakBonusCoins = 100, -- extra coins per consecutive day (after the first)
+	MaxStreakBonusDays = 7,
+}
+
+BettaConfig.QuestOrder = {
+	"Feed3", "Clean2", "Buy2", "Wheel1",
+	"Train2", "Gacha1", "Feed6",
+	"Win1", "Breed1", "Win2",
+}
 
 BettaConfig.Quests = {
-	Feed3 = {
-		Title = "ดูแลให้อาหารปลากัด 3 ครั้ง",
-		Target = 3,
-		RewardCoins = 150,
-		RewardPoints = 40,
-	},
-	Train2 = {
-		Title = "ฝึกซ้อมปลากัดในฟาร์ม 2 ครั้ง",
-		Target = 2,
-		RewardCoins = 200,
-		RewardPoints = 50,
-	},
-	Win1 = {
-		Title = "ชนะการประลองในสังเวียน 1 ครั้ง",
-		Target = 1,
-		RewardCoins = 300,
-		RewardPoints = 80,
-	},
-	Breed1 = {
-		Title = "เพาะพันธุ์ลูกปลากัดสำเร็จ 1 ครั้ง",
-		Target = 1,
-		RewardCoins = 350,
-		RewardPoints = 100,
-	},
+	Feed3 = { Title = "ดูแลให้อาหารปลากัด 3 ครั้ง", Event = "Feed", Tier = "Easy", Target = 3, RewardCoins = 150, RewardPoints = 40 },
+	Clean2 = { Title = "เปลี่ยนน้ำให้ตู้ปลา 2 ครั้ง", Event = "Clean", Tier = "Easy", Target = 2, RewardCoins = 140, RewardPoints = 35 },
+	Buy2 = { Title = "ซื้อของจากร้านค้า 2 ครั้ง", Event = "BuyItem", Tier = "Easy", Target = 2, RewardCoins = 120, RewardPoints = 30 },
+	Wheel1 = { Title = "หมุนวงล้อนำโชค 1 ครั้ง", Event = "Wheel", Tier = "Easy", Target = 1, RewardCoins = 160, RewardPoints = 40 },
+	Train2 = { Title = "ฝึกซ้อมปลากัดในฟาร์ม 2 ครั้ง", Event = "Train", Tier = "Medium", Target = 2, RewardCoins = 200, RewardPoints = 50 },
+	Gacha1 = { Title = "สุ่มไข่ปลากัด 1 ครั้ง", Event = "Gacha", Tier = "Medium", Target = 1, RewardCoins = 250, RewardPoints = 60 },
+	Feed6 = { Title = "ให้อาหารปลากัดครบ 6 ครั้ง", Event = "Feed", Tier = "Medium", Target = 6, RewardCoins = 260, RewardPoints = 65 },
+	Win1 = { Title = "ชนะการประลองในสังเวียน 1 ครั้ง", Event = "Win", Tier = "Hard", Target = 1, RewardCoins = 300, RewardPoints = 80 },
+	Breed1 = { Title = "เพาะพันธุ์ลูกปลากัดสำเร็จ 1 ครั้ง", Event = "Breed", Tier = "Hard", Target = 1, RewardCoins = 350, RewardPoints = 100 },
+	Win2 = { Title = "ชนะการประลองในสังเวียน 2 ครั้ง", Event = "Win", Tier = "Hard", Target = 2, RewardCoins = 550, RewardPoints = 140 },
 }
+
+local QUEST_TIER_PLAN = { "Hard", "Medium", "Easy", "Easy" }
+
+function BettaConfig.GetDayIndex(now: number?): number
+	local offset = BettaConfig.DailyQuest.ResetOffsetHours * 3600
+	return math.floor(((now or os.time()) + offset) / 86400)
+end
+
+function BettaConfig.GetSecondsUntilReset(now: number?): number
+	local t = now or os.time()
+	local nextDayStart = (BettaConfig.GetDayIndex(t) + 1) * 86400 - BettaConfig.DailyQuest.ResetOffsetHours * 3600
+	return math.max(0, nextDayStart - t)
+end
+
+-- Deterministic: every server (and the client) gets the same set for the same day.
+function BettaConfig.GetDailyQuestSet(dayIndex: number): { string }
+	local rng = Random.new(dayIndex * 7919 + 13)
+	local chosen: { string } = {}
+	local usedEvents: { [string]: boolean } = {}
+	local usedKeys: { [string]: boolean } = {}
+	for slot = 1, BettaConfig.DailyQuest.Count do
+		local tier = QUEST_TIER_PLAN[slot] or "Easy"
+		local candidates: { string } = {}
+		for _, key in ipairs(BettaConfig.QuestOrder) do
+			local q = BettaConfig.Quests[key]
+			if q.Tier == tier and not usedEvents[q.Event] then
+				table.insert(candidates, key)
+			end
+		end
+		if #candidates == 0 then
+			for _, key in ipairs(BettaConfig.QuestOrder) do
+				if not usedKeys[key] then
+					table.insert(candidates, key)
+				end
+			end
+		end
+		if #candidates > 0 then
+			local pick = candidates[rng:NextInteger(1, #candidates)]
+			usedKeys[pick] = true
+			usedEvents[BettaConfig.Quests[pick].Event] = true
+			table.insert(chosen, pick)
+		end
+	end
+	return chosen
+end
 
 BettaConfig.MinigameOrder = { "Mirror", "Current", "Shield", "NetCatch", "MemoryPearl", "LuckyWheel" }
 

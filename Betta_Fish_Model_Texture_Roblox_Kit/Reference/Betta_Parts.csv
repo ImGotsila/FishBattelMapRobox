@@ -1,0 +1,104 @@
+﻿Breed,OriginalName,RobloxMeshPart,ชื่อชิ้นส่วน,ColorZone,Bones
+Plakat,Body • scales and flared opercula,Body,ลำตัว,Body,RestRoot
+Plakat,Fin • caudal,Tail,ครีบหาง,Fin,Tail_Base / Tail_Tip
+Plakat,Fin • dorsal,Dorsal,ครีบหลัง,Fin,Dorsal_Base / Dorsal_Tip
+Plakat,Fin • anal,Anal,ครีบก้น,Fin,Anal_Base / Anal_Tip
+Plakat,Fin • pectoral.L,Pectoral_L,ครีบอกซ้าย,Fin,Pectoral_L_Base / Pectoral_L_Tip
+Plakat,Fin • pectoral.R,Pectoral_R,ครีบอกขวา,Fin,Pectoral_R_Base / Pectoral_R_Tip
+Plakat,Fin • pelvic.L,Pelvic_L,ครีบท้องซ้าย,Accent,Pelvic_L_Base / Pelvic_L_Tip
+Plakat,Fin • pelvic.R,Pelvic_R,ครีบท้องขวา,Accent,Pelvic_R_Base / Pelvic_R_Tip
+Plakat,Branchiostegal flare.L,Gill_L,เยื่อใต้ฝาปิดเหงือกซ้าย,Accent,RestRoot
+Plakat,Branchiostegal flare.R,Gill_R,เยื่อใต้ฝาปิดเหงือกขวา,Accent,RestRoot
+Plakat,Eye.L,Eye_L,ตาซ้าย,Fixed,FaceAnchor
+Plakat,Eye.R,Eye_R,ตาขวา,Fixed,FaceAnchor
+Plakat,Naris.L,Nostril_L,รูจมูกซ้าย,Fixed,FaceAnchor
+Plakat,Naris.R,Nostril_R,รูจมูกขวา,Fixed,FaceAnchor
+Plakat,Mouth • commissure,MouthLine,รอยประกบปาก,Fixed,FaceAnchor
+Plakat,Mouth • upper lip,UpperLip,ริมฝีปากบน,Fixed,FaceAnchor
+Plakat,Mouth • lower lip,LowerLip,ริมฝีปากล่าง,Fixed,FaceAnchor
+Halfmoon,Body • scales and flared opercula,Body,ลำตัว,Body,RestRoot
+Halfmoon,Fin • caudal • 180 degree fan,Tail,ครีบหาง,Fin,Tail_Base / Tail_Tip
+Halfmoon,Fin • dorsal,Dorsal,ครีบหลัง,Fin,Dorsal_Base / Dorsal_Tip
+Halfmoon,Fin • anal,Anal,ครีบก้น,Fin,Anal_Base / Anal_Tip
+Halfmoon,Fin • pectoral.L,Pectoral_L,ครีบอกซ้าย,Fin,Pectoral_L_Base / Pectoral_L_Tip
+Halfmoon,Fin • pectoral.R,Pectoral_R,ครีบอกขวา,Fin,Pectoral_R_Base / Pectoral_R_Tip
+Halfmoon,Fin • pelvic.L,Pelvic_L,ครีบท้องซ้าย,Accent,Pelvic_L_Base / Pelvic_L_Tip
+Halfmoon,Fin • pelvic.R,Pelvic_R,ครีบท้องขวา,Accent,Pelvic_R_Base / Pelvic_R_Tip
+Halfmoon,Branchiostegal flare.L,Gill_L,เยื่อใต้ฝาปิดเหงือกซ้าย,Accent,RestRoot
+Halfmoon,Branchiostegal flare.R,Gill_R,เยื่อใต้ฝาปิดเหงือกขวา,Accent,RestRoot
+Halfmoon,Eye.L,Eye_L,ตาซ้าย,Fixed,FaceAnchor
+Halfmoon,Eye.R,Eye_R,ตาขวา,Fixed,FaceAnchor
+Halfmoon,Naris.L,Nostril_L,รูจมูกซ้าย,Fixed,FaceAnchor
+Halfmoon,Naris.R,Nostril_R,รูจมูกขวา,Fixed,FaceAnchor
+Halfmoon,Mouth • commissure,MouthLine,รอยประกบปาก,Fixed,FaceAnchor
+Halfmoon,Mouth • upper lip,UpperLip,ริมฝีปากบน,Fixed,FaceAnchor
+Halfmoon,Mouth • lower lip,LowerLip,ริมฝีปากล่าง,Fixed,FaceAnchor
+Crowntail,Body • scales and flared opercula,Body,ลำตัว,Body,RestRoot
+Crowntail,Fin • caudal crown,Tail,ครีบหาง,Fin,Tail_Base / Tail_Tip
+Crowntail,Fin • dorsal crown,Dorsal,ครีบหลัง,Fin,Dorsal_Base / Dorsal_Tip
+Crowntail,Fin • anal crown,Anal,ครีบก้น,Fin,Anal_Base / Anal_Tip
+Crowntail,Fin • pectoral.L,Pectoral_L,ครีบอกซ้าย,Fin,Pectoral_L_Base / Pectoral_L_Tip
+Crowntail,Fin • pectoral.R,Pectoral_R,ครีบอกขวา,Fin,Pectoral_R_Base / Pectoral_R_Tip
+Crowntail,Fin • pelvic.L,Pelvic_L,ครีบท้องซ้าย,Accent,Pelvic_L_Base / Pelvic_L_Tip
+Crowntail,Fin • pelvic.R,Pelvic_R,ครีบท้องขวา,Accent,Pelvic_R_Base / Pelvic_R_Tip
+Crowntail,Branchiostegal flare.L,Gill_L,เยื่อใต้ฝาปิดเหงือกซ้าย,Accent,RestRoot
+Crowntail,Branchiostegal flare.R,Gill_R,เยื่อใต้ฝาปิดเหงือกขวา,Accent,RestRoot
+Crowntail,Eye.L,Eye_L,ตาซ้าย,Fixed,FaceAnchor
+Crowntail,Eye.R,Eye_R,ตาขวา,Fixed,FaceAnchor
+Crowntail,Naris.L,Nostril_L,รูจมูกซ้าย,Fixed,FaceAnchor
+Crowntail,Naris.R,Nostril_R,รูจมูกขวา,Fixed,FaceAnchor
+Crowntail,Mouth • commissure,MouthLine,รอยประกบปาก,Fixed,FaceAnchor
+Crowntail,Mouth • upper lip,UpperLip,ริมฝีปากบน,Fixed,FaceAnchor
+Crowntail,Mouth • lower lip,LowerLip,ริมฝีปากล่าง,Fixed,FaceAnchor
+DumboEar,Body • scales and flared opercula,Body,ลำตัว,Body,RestRoot
+DumboEar,Fin • caudal • 180 degree fan,Tail,ครีบหาง,Fin,Tail_Base / Tail_Tip
+DumboEar,Fin • dorsal,Dorsal,ครีบหลัง,Fin,Dorsal_Base / Dorsal_Tip
+DumboEar,Fin • anal,Anal,ครีบก้น,Fin,Anal_Base / Anal_Tip
+DumboEar,Pectoral • Dumbo ear.L,Pectoral_L,ครีบอกซ้าย,Fin,Pectoral_L_Base / Pectoral_L_Tip
+DumboEar,Pectoral • Dumbo ear.R,Pectoral_R,ครีบอกขวา,Fin,Pectoral_R_Base / Pectoral_R_Tip
+DumboEar,Fin • pelvic.L,Pelvic_L,ครีบท้องซ้าย,Accent,Pelvic_L_Base / Pelvic_L_Tip
+DumboEar,Fin • pelvic.R,Pelvic_R,ครีบท้องขวา,Accent,Pelvic_R_Base / Pelvic_R_Tip
+DumboEar,Branchiostegal flare.L,Gill_L,เยื่อใต้ฝาปิดเหงือกซ้าย,Accent,RestRoot
+DumboEar,Branchiostegal flare.R,Gill_R,เยื่อใต้ฝาปิดเหงือกขวา,Accent,RestRoot
+DumboEar,Eye.L,Eye_L,ตาซ้าย,Fixed,FaceAnchor
+DumboEar,Eye.R,Eye_R,ตาขวา,Fixed,FaceAnchor
+DumboEar,Naris.L,Nostril_L,รูจมูกซ้าย,Fixed,FaceAnchor
+DumboEar,Naris.R,Nostril_R,รูจมูกขวา,Fixed,FaceAnchor
+DumboEar,Mouth • commissure,MouthLine,รอยประกบปาก,Fixed,FaceAnchor
+DumboEar,Mouth • upper lip,UpperLip,ริมฝีปากบน,Fixed,FaceAnchor
+DumboEar,Mouth • lower lip,LowerLip,ริมฝีปากล่าง,Fixed,FaceAnchor
+DoubleTail,Compact body • scales and opercula,Body,ลำตัว,Body,RestRoot
+DoubleTail,Caudal • upper lobe,TailUpper,หางกลีบบน,Fin,TailUpper_Base / TailUpper_Tip
+DoubleTail,Caudal • lower lobe,TailLower,หางกลีบล่าง,Fin,TailLower_Base / TailLower_Tip
+DoubleTail,Dorsal • broad fan,Dorsal,ครีบหลัง,Fin,Dorsal_Base / Dorsal_Tip
+DoubleTail,Anal • flared fan,Anal,ครีบก้น,Fin,Anal_Base / Anal_Tip
+DoubleTail,Fin • pectoral.L,Pectoral_L,ครีบอกซ้าย,Fin,Pectoral_L_Base / Pectoral_L_Tip
+DoubleTail,Fin • pectoral.R,Pectoral_R,ครีบอกขวา,Fin,Pectoral_R_Base / Pectoral_R_Tip
+DoubleTail,Fin • pelvic.L,Pelvic_L,ครีบท้องซ้าย,Accent,Pelvic_L_Base / Pelvic_L_Tip
+DoubleTail,Fin • pelvic.R,Pelvic_R,ครีบท้องขวา,Accent,Pelvic_R_Base / Pelvic_R_Tip
+DoubleTail,Branchiostegal flare.L,Gill_L,เยื่อใต้ฝาปิดเหงือกซ้าย,Accent,RestRoot
+DoubleTail,Branchiostegal flare.R,Gill_R,เยื่อใต้ฝาปิดเหงือกขวา,Accent,RestRoot
+DoubleTail,Eye.L,Eye_L,ตาซ้าย,Fixed,FaceAnchor
+DoubleTail,Eye.R,Eye_R,ตาขวา,Fixed,FaceAnchor
+DoubleTail,Naris.L,Nostril_L,รูจมูกซ้าย,Fixed,FaceAnchor
+DoubleTail,Naris.R,Nostril_R,รูจมูกขวา,Fixed,FaceAnchor
+DoubleTail,Mouth • commissure,MouthLine,รอยประกบปาก,Fixed,FaceAnchor
+DoubleTail,Mouth • upper lip,UpperLip,ริมฝีปากบน,Fixed,FaceAnchor
+DoubleTail,Mouth • lower lip,LowerLip,ริมฝีปากล่าง,Fixed,FaceAnchor
+GiantPlakat,Body • heavy shoulder and caudal peduncle,Body,ลำตัว,Body,RestRoot
+GiantPlakat,Caudal • broad paddle,Tail,ครีบหาง,Fin,Tail_Base / Tail_Tip
+GiantPlakat,Dorsal • compact flare,Dorsal,ครีบหลัง,Fin,Dorsal_Base / Dorsal_Tip
+GiantPlakat,Anal • short blade,Anal,ครีบก้น,Fin,Anal_Base / Anal_Tip
+GiantPlakat,Fin • pectoral.L,Pectoral_L,ครีบอกซ้าย,Fin,Pectoral_L_Base / Pectoral_L_Tip
+GiantPlakat,Fin • pectoral.R,Pectoral_R,ครีบอกขวา,Fin,Pectoral_R_Base / Pectoral_R_Tip
+GiantPlakat,Fin • pelvic.L,Pelvic_L,ครีบท้องซ้าย,Accent,Pelvic_L_Base / Pelvic_L_Tip
+GiantPlakat,Fin • pelvic.R,Pelvic_R,ครีบท้องขวา,Accent,Pelvic_R_Base / Pelvic_R_Tip
+GiantPlakat,Branchiostegal flare.L,Gill_L,เยื่อใต้ฝาปิดเหงือกซ้าย,Accent,RestRoot
+GiantPlakat,Branchiostegal flare.R,Gill_R,เยื่อใต้ฝาปิดเหงือกขวา,Accent,RestRoot
+GiantPlakat,Eye.L,Eye_L,ตาซ้าย,Fixed,FaceAnchor
+GiantPlakat,Eye.R,Eye_R,ตาขวา,Fixed,FaceAnchor
+GiantPlakat,Naris.L,Nostril_L,รูจมูกซ้าย,Fixed,FaceAnchor
+GiantPlakat,Naris.R,Nostril_R,รูจมูกขวา,Fixed,FaceAnchor
+GiantPlakat,Mouth • commissure,MouthLine,รอยประกบปาก,Fixed,FaceAnchor
+GiantPlakat,Mouth • upper lip,UpperLip,ริมฝีปากบน,Fixed,FaceAnchor
+GiantPlakat,Mouth • lower lip,LowerLip,ริมฝีปากล่าง,Fixed,FaceAnchor
